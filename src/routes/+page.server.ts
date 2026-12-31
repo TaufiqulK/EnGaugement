@@ -18,7 +18,7 @@ export const load: PageServerLoad = ({ url }) => {
 	}
 	const posts = joinPosts(an, mine, days).filter((p) => p.score.score !== null).sort((a, b) => b.score.score! - a.score.score!);
 	return {
-		cards, headline: headlineFor(an), months: [...months.values()].sort((a, b) => a.start - b.start), advice: adviceFor(an, 4),
+		rivals: accounts.length - mine.length, cards, headline: headlineFor(an), months: [...months.values()].sort((a, b) => a.start - b.start), advice: adviceFor(an, 4),
 		dots: accounts.filter((a) => gauges.get(a.id)!.score !== null).map((a) => dotOf(a, gauges.get(a.id)!)),
 		top: posts.slice(0, 5).map(itemOf), low: posts.length > 9 ? posts.slice(-5).reverse().map(itemOf) : []
 	};

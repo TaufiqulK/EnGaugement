@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { gaugeAll, previousScores, relative, maturity, sizeWeight, targetPace, WEIGHTS } from '../src/lib/gauge/gauge.ts';
+import { gaugeAll, isRealChange, previousScores, relative, maturity, sizeWeight, targetPace, WEIGHTS } from '../src/lib/gauge/gauge.ts';
 import { benjaminiHochberg, mannKendall, phi, theilSen, winRate, rng, gauss } from '../src/lib/gauge/stats.ts';
 import { SPEC, priorAt } from '../src/lib/gauge/platforms.ts';
 import { sampleAccounts } from '../src/lib/gauge/sample.ts';
@@ -120,7 +120,7 @@ test('scores are deterministic, bounded and spread over the tiers on sample data
 test('the previous period is scored on its own posts, and only when history reaches it', () => {
 	const now = make('p', 50_000, 1.8), early = make('p', 50_000, 0.6);
 	const both = { ...now, posts: [...early.posts.map((p) => ({ ...p, id: 'e' + p.id, publishedAt: p.publishedAt - 90 * DAY })), ...now.posts].sort((x, y) => x.publishedAt - y.publishedAt) };
-	const was = previousScores([both], { days: 90, now: NOW }).get('p')!;
+	const was = previousScores([both], { days: 90, now: NOW }).get('p')!.score;
 	assert.ok(run(both)[0].score! - was > 15, `${was} to ${run(both)[0].score}`);
 	assert.equal(previousScores([now], { days: 90, now: NOW }).size, 0);
 	// Looking back must agree with having scored it at the time.
@@ -139,4 +139,17 @@ test('the weekly plan uses different days, sensible formats and a reachable pace
 		for (const s of slots) assert.ok(used.has(s.format), s.format);
 	}
 	assert.equal(run(make('tiny', 5000, 1, { n: 6 }))[0].plan, null);
+});
+
+test('an account that never changes is rarely called up or down, and a real jump is noticed', () => {
+	const rate = (jump: number) => {
+		const accounts = Array.from({ length: 80 }, (_, i) => {
+			const old = make(`s${i}-${jump}-old`, 40_000, 1), now = make(`s${i}-${jump}`, 40_000, jump);
+			return { ...now, cohort: now.id, posts: [...old.posts.map((p) => ({ ...p, publishedAt: p.publishedAt - 90 * DAY })), ...now.posts].sort((x, y) => x.publishedAt - y.publishedAt) };
+		});
+		const was = previousScores(accounts, { days: 90, now: NOW });
+		return run(...accounts).filter((g) => isRealChange({ score: g.score!, noise: g.noise }, was.get(g.accountId)!)).length / accounts.length;
+	};
+	const still = rate(1), jumped = rate(2.2);
+	assert.ok(still < 0.2, `${still} false alarms`); assert.ok(jumped > 0.8, `${jumped} noticed`);
 });

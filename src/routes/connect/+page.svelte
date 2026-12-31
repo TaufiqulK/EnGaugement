@@ -7,6 +7,13 @@
 	let platform = $state('bluesky');
 	const chosen = $derived(data.byHandle.find((p) => p.id === platform)!);
 
+	// Once real accounts are in, managing them matters more than adding the next one.
+	const settled = $derived(data.accounts.some((a) => a.source !== 'sample'));
+
+	// The first real account is almost always your own, and later ones belong in the group you already use.
+	const first = $derived(!data.accounts.some((a) => a.isMine && a.source !== 'sample'));
+	const group = $derived(data.accounts.find((a) => a.source !== 'sample')?.cohort ?? '');
+
 	/** Shows which form is working, and keeps what was typed if it fails. */
 	const working = (name: string) => () => {
 		busy = name;
@@ -52,8 +59,31 @@
 {/snippet}
 {#snippet shared(prefix: string)}
 	<fieldset><legend>This account is</legend>
-		<label><input type="radio" name="side" value="mine" checked={prefix === 'csv'} />Mine</label><label><input type="radio" name="side" value="rival" checked={prefix !== 'csv'} />A rival</label></fieldset>
-	<label class="field">Group<input name="cohort" list="cohorts" placeholder="Footwear" /><small>Accounts in the same group are compared with each other.</small></label>
+		<label><input type="radio" name="side" value="mine" checked={first || prefix === 'csv'} />Mine</label><label><input type="radio" name="side" value="rival" checked={!first && prefix !== 'csv'} />A rival</label></fieldset>
+	<label class="field">Group<input name="cohort" list="cohorts" placeholder="Footwear" value={group} /><small>Use one name for you and your rivals. Only accounts in the same group are compared.</small></label>
+{/snippet}
+
+{#snippet tracked()}
+	<section class="sheet">
+		<div class="head"><h2>Everything tracked</h2>
+			{#if data.accounts.some((a) => a.source === 'api')}<form method="POST" action="?/sync" use:enhance={working('sync')}><button class="btn" disabled={busy === 'sync'}>{busy === 'sync' ? 'Syncing…' : 'Sync all except X'}</button></form>{/if}</div>
+		{@render message('list')}
+		{#if data.accounts.length}
+		<div class="scroll"><table>
+			<thead><tr><th>Account</th><th class="r">Followers</th><th class="r">Posts</th><th>Last sync</th><th>Side and group</th><th></th></tr></thead>
+			<tbody>{#each data.accounts as a (a.id)}
+				<tr><td><a href="/accounts/{a.id}">{a.name}</a><small class="soft">{a.platform}</small></td><td class="r">{compact(a.followers)}</td><td class="r">{a.posts}</td>
+					<td class="small">{#if a.syncing}Syncing…{:else if a.error}<span class="badtext">{a.error}</span>{:else if a.source === 'sample'}Sample{:else if a.source === 'csv'}From CSV{:else if a.syncedAt}{dayTime(a.syncedAt)}{:else}Not yet{/if}</td>
+					<td><form class="inline" method="POST" action="?/edit" use:enhance={() => async ({ update }) => update({ reset: false })}><input type="hidden" name="id" value={a.id} />
+						<select name="side" aria-label="Side for {a.name} on {a.platform}" value={a.isMine ? 'mine' : 'rival'} onchange={(e) => e.currentTarget.form?.requestSubmit()}><option value="mine">Mine</option><option value="rival">Rival</option></select>
+						<input name="cohort" list="cohorts" aria-label="Group for {a.name} on {a.platform}" value={a.cohort} onchange={(e) => e.currentTarget.form?.requestSubmit()} /></form></td>
+					<td><div class="row">{#if a.source === 'api'}<form method="POST" action="?/sync" use:enhance={working(a.id)}><input type="hidden" name="id" value={a.id} /><button class="btn quiet small" disabled={busy === a.id}>{busy === a.id ? 'Syncing…' : 'Sync'}</button></form>{/if}
+						<form method="POST" action="?/remove" use:enhance={({ cancel }) => { if (!confirm(`Remove ${a.name} on ${a.platform} and its ${a.posts} posts?`)) cancel(); }}><input type="hidden" name="id" value={a.id} /><button class="btn quiet small">Remove</button></form></div></td></tr>
+			{/each}</tbody>
+		</table></div>
+		{:else}<p>Nothing yet. Add an account above, or bring back the sample brands to look around.</p>{/if}
+		<form method="POST" action={data.sample ? '?/removeSample' : '?/addSample'} use:enhance><button class="btn quiet small">{data.sample ? 'Remove sample data' : 'Show sample brands'}</button></form>
+	</section>
 {/snippet}
 
 <svelte:head><title>Accounts | EnGaugement</title></svelte:head>
@@ -64,6 +94,7 @@
 {#if data.problem}<p class="msg bad" role="alert">{data.problem}</p>{/if}
 
 <div class="stack" inert={data.demo}>
+	{#if settled}{@render tracked()}{/if}
 	<div class="cols">
 		<section class="s6 sheet">
 			<h2>Add by name</h2>
@@ -78,7 +109,7 @@
 			</form>
 			{@render message('add')}
 		</section>
-		<section class="s6 sheet">
+		<section class="s6 sheet" id="csv">
 			<h2>Import a CSV</h2>
 			<p class="soft">Exports from Meta Business Suite, TikTok Studio, YouTube Studio and most tools work as they are.</p>
 			<form method="POST" action="?/csv" enctype="multipart/form-data" use:enhance={working('csv')}>
@@ -120,26 +151,7 @@
 		{/each}
 	</section>
 
-	<section class="sheet">
-		<div class="head"><h2>Everything tracked</h2>
-			{#if data.accounts.some((a) => a.source === 'api')}<form method="POST" action="?/sync" use:enhance={working('sync')}><button class="btn" disabled={busy === 'sync'}>{busy === 'sync' ? 'Syncing…' : 'Sync all except X'}</button></form>{/if}</div>
-		{@render message('list')}
-		{#if data.accounts.length}
-		<div class="scroll"><table>
-			<thead><tr><th>Account</th><th class="r">Followers</th><th class="r">Posts</th><th>Last sync</th><th>Side and group</th><th></th></tr></thead>
-			<tbody>{#each data.accounts as a (a.id)}
-				<tr><td><a href="/accounts/{a.id}">{a.name}</a><small class="soft">{a.platform}</small></td><td class="r">{compact(a.followers)}</td><td class="r">{a.posts}</td>
-					<td class="small">{#if a.syncing}Syncing…{:else if a.error}<span class="badtext">{a.error}</span>{:else if a.source === 'sample'}Sample{:else if a.source === 'csv'}From CSV{:else if a.syncedAt}{dayTime(a.syncedAt)}{:else}Not yet{/if}</td>
-					<td><form class="inline" method="POST" action="?/edit" use:enhance={() => async ({ update }) => update({ reset: false })}><input type="hidden" name="id" value={a.id} />
-						<select name="side" aria-label="Side for {a.name} on {a.platform}" value={a.isMine ? 'mine' : 'rival'} onchange={(e) => e.currentTarget.form?.requestSubmit()}><option value="mine">Mine</option><option value="rival">Rival</option></select>
-						<input name="cohort" list="cohorts" aria-label="Group for {a.name} on {a.platform}" value={a.cohort} onchange={(e) => e.currentTarget.form?.requestSubmit()} /></form></td>
-					<td><div class="row">{#if a.source === 'api'}<form method="POST" action="?/sync" use:enhance={working(a.id)}><input type="hidden" name="id" value={a.id} /><button class="btn quiet small" disabled={busy === a.id}>{busy === a.id ? 'Syncing…' : 'Sync'}</button></form>{/if}
-						<form method="POST" action="?/remove" use:enhance={({ cancel }) => { if (!confirm(`Remove ${a.name} on ${a.platform} and its ${a.posts} posts?`)) cancel(); }}><input type="hidden" name="id" value={a.id} /><button class="btn quiet small">Remove</button></form></div></td></tr>
-			{/each}</tbody>
-		</table></div>
-		{:else}<p>Nothing yet. Add an account above, or bring back the sample brands to look around.</p>{/if}
-		<form method="POST" action={data.sample ? '?/removeSample' : '?/addSample'} use:enhance><button class="btn quiet small">{data.sample ? 'Remove sample data' : 'Show sample brands'}</button></form>
-	</section>
+	{#if !settled}{@render tracked()}{/if}
 </div>
 
 <style>

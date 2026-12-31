@@ -65,8 +65,9 @@ const seconds = (iso: string) => {
 export const fetchYoutube: FetchAccount = async (t, { credentials: c }) => {
 	if (!c?.key) throw new FriendlyError('Add a YouTube API key first.');
 	const get = (path: string, params: Record<string, string | number>) => getJson('YouTube', query(`${YT}/${path}`, { ...params, key: c.key }));
-	const h = t.handle.replace(/^@/, '');
-	const ch = (await get('channels', { part: 'snippet,statistics,contentDetails', ...(/^UC[\w-]{22}$/.test(h) ? { id: h } : { forHandle: `@${h}` }) })).items?.[0];
+	// The ID survives a rename, so prefer it once it is known.
+	const h = t.remoteId ?? t.handle.replace(/^@/, '');
+	const ch = (await get('channels', { part: 'snippet,statistics,contentDetails', ...(t.remoteId || /^UC[\w-]{22}$/.test(h) ? { id: h } : { forHandle: `@${h}` }) })).items?.[0];
 	if (!ch) throw new FriendlyError(`No YouTube channel is called @${h}.`);
 	const uploads = ch.contentDetails.relatedPlaylists.uploads, posts: NewPost[] = [];
 	let pageToken = '';
@@ -77,7 +78,7 @@ export const fetchYoutube: FetchAccount = async (t, { credentials: c }) => {
 		for (const v of (await get('videos', { part: 'snippet,statistics,contentDetails,liveStreamingDetails', id: ids })).items ?? []) {
 			if (v.snippet.liveBroadcastContent === 'upcoming') continue;
 			const s = seconds(v.contentDetails?.duration);
-			posts.push({ ...noCounts, remoteId: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, caption: v.snippet.title, format: v.liveStreamingDetails ? 'Live' : s <= 180 ? 'Short (3 min or less)' : 'Video', publishedAt: Date.parse(v.snippet.publishedAt),
+			posts.push({ ...noCounts, remoteId: v.id, url: `https://www.youtube.com/watch?v=${v.id}`, caption: v.snippet.title, format: v.liveStreamingDetails ? 'Live' : s <= 180 ? 'Short' : 'Video', publishedAt: Date.parse(v.snippet.publishedAt),
 				views: num(v.statistics?.viewCount), likes: num(v.statistics?.likeCount), comments: num(v.statistics?.commentCount) });
 		}
 		pageToken = list.nextPageToken ?? '';

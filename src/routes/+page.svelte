@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Change from '$lib/ui/Change.svelte';
+	import { enhance } from '$app/forms';
 	import Dial from '$lib/ui/Dial.svelte';
 	import Advice from '$lib/ui/Advice.svelte';
 	import PostList from '$lib/ui/PostList.svelte';
@@ -18,8 +19,14 @@
 {#if !data.cards.length}
 	<section class="empty">
 		<h1>Connect your first account</h1>
-		<p class="sub">EnGaugement will score it against others its size and tell you what to do next.</p>
-		<p><a class="btn solid" href="/connect">Connect an account</a></p>
+		{#if data.rivals}<p class="sub">You are tracking {data.rivals} {data.rivals === 1 ? 'rival' : 'rivals'} but no account of your own yet. If one of them is yours, switch it to “Mine” on the <a href="/connect">Accounts page</a>.</p>
+		{:else}<p class="sub">EnGaugement will score it against others its size and tell you what to do next.</p>{/if}
+		<ul class="start">
+			<li><h2>Try it right now</h2><p>Look up any Bluesky or Mastodon account by name. No setup, no login.</p><a class="btn solid" href="/connect">Look up an account</a></li>
+			<li><h2>Bring a file</h2><p>Import a CSV exported from Meta Business Suite, TikTok Studio, YouTube Studio or X.</p><a class="btn" href="/connect#csv">Import a CSV</a></li>
+			<li><h2>Connect for good</h2><p>Link Instagram, Facebook, YouTube, TikTok, LinkedIn and more, and the numbers stay up to date.</p><a class="btn" href="/connect#setup">Set up a platform</a></li>
+		</ul>
+		{#if !data.sample}<form method="POST" action="/connect?/addSample" use:enhance><p class="soft">Just looking? <button class="btn quiet">Show the sample brands</button></p></form>{/if}
 	</section>
 {:else}
 <h1>{data.headline}</h1>
@@ -65,7 +72,8 @@
 
 <style>
 	h1 { max-width: 26ch; margin-bottom: 1.6rem; }
-	.empty { padding: 12vh 0; display: grid; gap: 1.2rem; }
+	.empty { padding: 5vh 0; display: grid; gap: 1.2rem; }
+	.start { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-top: 0.8rem; } .start li { background: var(--sheet); border-radius: 14px; padding: 1.5rem; display: grid; gap: 0.6rem; grid-template-rows: auto 1fr auto; justify-items: start; } .start .btn { margin-top: 0.6rem; }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); gap: 1rem; clear: both; }
 	.cards a { display: grid; gap: 0.6rem; justify-items: center; text-align: center; text-decoration: none; height: 100%; grid-template-rows: auto auto 1fr auto auto; border: 2px solid transparent; transition: border-color 0.15s; }
 	.cards a:hover { border-color: var(--ink); }

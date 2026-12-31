@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import PostList from '$lib/ui/PostList.svelte';
 	import Dial from '$lib/ui/Dial.svelte';
 	import Standing from '$lib/charts/Standing.svelte';
 	import { PILLAR_QUESTIONS, WEIGHTS } from '$lib/gauge/gauge';
@@ -65,6 +66,11 @@
 				<p>The headline takes every post from both accounts, adjusts for size, and plays each one off against every post on the other side.</p>
 				<p class="small"><a href="/method">How scoring works</a></p></section>
 		</div>
+		{#if data.learn?.posts.length}
+		<section class="sheet"><div class="head"><div><h2>What works for {b.name}</h2>
+			{#if data.learn.format}{const f = $derived(data.learn.format)}<p class="sub">Their best format is <b>{f.name.toLowerCase()}</b>, at {f.lift.toFixed(1)}× their typical post. It makes up {percent(f.theirs)} of their posts and {f.yours ? percent(f.yours) : 'none'} of {a.name}’s.</p>{:else}<p class="sub">No single format stands out for them. These are their best posts.</p>{/if}</div></div>
+			<PostList items={data.learn.posts} q={data.q} /></section>
+		{/if}
 		<section class="sheet"><div class="head"><h2>The whole field</h2></div><Standing dots={data.dots} q={data.q} /></section>
 	</div>
 {:else}

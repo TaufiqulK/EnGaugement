@@ -93,6 +93,8 @@ export interface Gauge {
 	score: number | null;
 	lo: number;
 	hi: number;
+	/** How many points the score moves by luck alone, as a standard deviation. */
+	noise: number;
 	confidence: 'Firm' | 'Fair' | 'Tentative' | 'None';
 	pillars: Pillar[];
 	missing: PillarKey[];

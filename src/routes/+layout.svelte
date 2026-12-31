@@ -44,7 +44,7 @@
 				<span><a href="/connect">Connect your accounts</a><button class="btn quiet small">Remove sample data</button></span>
 			</form>
 		{/if}
-		{#if timed}
+		{#if timed && data.any}
 			<div class="period" role="group" aria-label="Period">
 				{#each data.periods as d (d)}<a href={withDays(d)} data-sveltekit-noscroll aria-current={data.days === d ? 'true' : undefined}>{LABEL[d]}</a>{/each}
 			</div>

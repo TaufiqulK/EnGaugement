@@ -36,6 +36,12 @@
 <section><h2>How sure is it?</h2>
 	<p>Each score comes with a likely range, found by re-running it 120 times on random mixes of the same posts and on slightly different expectations. Fewer posts or fewer rivals means a wider range. If two ranges overlap a lot, treat the accounts as level.</p></section>
 
+<section><h2>Up, down or no clear change</h2>
+	<p>Scores wobble by luck even when nothing has changed, more so for accounts that post little. So a move since the previous period is only called up or down when it is clearly larger than that account’s own wobble. In simulations of accounts that never changed, about one in ten was still called a change by mistake. A move is not shown at all when the history doesn’t reach back far enough.</p></section>
+
+<section><h2>The weekly plan</h2>
+	<p>It picks the days and times that did best for the account, one post a day, and gives about half the slots to its best format. A slot is marked “proven” only when at least four posts there did better than usual. The number of posts is a realistic next step: about half again as many as now, up to what is typical for the platform.</p></section>
+
 <section><h2>Starting benchmarks</h2>
 	<p>Published studies disagree with each other, because they define engagement differently and sample different accounts. These are starting points. Adding rivals is what makes your scores fair.</p>
 	<div class="scroll"><table><thead><tr><th>Platform</th><th>Expected engagement</th><th>Basis</th><th>Source</th></tr></thead>

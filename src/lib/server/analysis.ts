@@ -1,4 +1,4 @@
-import { gaugeAll, previousScores } from '$lib/gauge/gauge';
+import { gaugeAll, isRealChange, previousScores } from '$lib/gauge/gauge';
 import type { Account, Gauge } from '$lib/gauge/types';
 import { loadAccounts, version } from './db';
 
@@ -11,7 +11,8 @@ export const periodOf = (url: URL) => {
 export interface Analysis {
 	accounts: Account[];
 	gauges: Map<string, Gauge>;
-	/** Points gained or lost since the period before. Missing when there is no earlier history. */
+	/** Points gained or lost since the period before, or 0 if the move could easily be luck.
+	 *  Missing when there is no earlier history. */
 	change: Map<string, number>;
 }
 const cache = new Map<number, { stamp: string; value: Analysis }>();
@@ -25,7 +26,11 @@ export function analyse(days: number): Analysis {
 	if (loaded?.v !== version()) loaded = { v: version(), accounts: loadAccounts() };
 	const accounts = loaded.accounts;
 	const now = Date.now(), gauges = new Map(gaugeAll(accounts, { days, now }).map((g) => [g.accountId, g])), before = previousScores(accounts, { days, now });
-	const change = new Map([...before].filter(([id]) => gauges.get(id)!.score !== null).map(([id, was]) => [id, Math.round(gauges.get(id)!.score!) - Math.round(was)]));
+	const change = new Map<string, number>();
+	for (const [id, was] of before) {
+		const { score, noise } = gauges.get(id)!;
+		if (score !== null) change.set(id, isRealChange({ score, noise }, was) ? Math.round(score) - Math.round(was.score) : 0);
+	}
 	const value = { accounts, gauges, change };
 	cache.set(days, { stamp, value });
 	return value;

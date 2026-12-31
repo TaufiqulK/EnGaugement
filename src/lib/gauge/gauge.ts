@@ -147,12 +147,19 @@ export function gaugeAll(accounts: Account[], opts: Options): Gauge[] {
  * Scores for the period just before this one, so a score can be shown as up or down.
  * Accounts whose history does not reach back far enough are left out instead of guessed.
  */
-export function previousScores(accounts: Account[], { days, now }: { days: number; now: number }): Map<string, number> {
+export function previousScores(accounts: Account[], { days, now }: { days: number; now: number }): Map<string, { score: number; noise: number }> {
 	const end = now - days * DAY;
 	const then = accounts.map((a) => ({ ...a, followers: followersAt(a, end), posts: a.posts.filter((p) => p.publishedAt <= end), snapshots: a.snapshots.filter((s) => s.at <= end) }));
 	const reaches = new Set(then.filter((a) => a.posts.some((p) => p.publishedAt <= end - days * DAY * 0.6)).map((a) => a.id));
-	return new Map(gaugeAll(then, { days, now: end, asOf: now, quick: true }).filter((g) => g.score !== null && reaches.has(g.accountId)).map((g) => [g.accountId, g.score!]));
+	return new Map(gaugeAll(then, { days, now: end, asOf: now, quick: true }).filter((g) => g.score !== null && reaches.has(g.accountId)).map((g) => [g.accountId, { score: g.score!, noise: g.noise }]));
 }
+
+/**
+ * Is a move between two periods more than luck? Tuned by simulating accounts whose quality
+ * never changes: roughly one in ten of them still gets called a change.
+ */
+export const isRealChange = (a: { score: number; noise: number }, b: { score: number; noise: number }) =>
+	Math.abs(a.score - b.score) >= Math.max(3, 1.9 * Math.hypot(a.noise, b.noise));
 
 function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): Gauge {
 	const { account: a, spec, rows, window } = M;
@@ -163,9 +170,10 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 	const baseRate = relative(spec.rate, peersFor('rate'));
 	const pillars: Pillar[] = [];
 	const missing: PillarKey[] = [];
-	// How each pillar's z changes under resampling, for the confidence range.
-	const redo: { key: PillarKey; run: (r: () => number, idx: number[]) => number }[] = [];
-	const add = (key: PillarKey, z: number, actual: string, expected: string, note: string, run?: (r: () => number, idx: number[]) => number) => {
+	// How each pillar's z changes under resampling, for the confidence range. `unsure` is 1 to
+	// include doubt about what is normal, or 0 for the account's own luck of the draw alone.
+	const redo: { key: PillarKey; run: (r: () => number, idx: number[], unsure: number) => number }[] = [];
+	const add = (key: PillarKey, z: number, actual: string, expected: string, note: string, run?: (r: () => number, idx: number[], unsure: number) => number) => {
 		z = clipZ(z);
 		pillars.push({ key, z, score: toScore(z), actual, expected, note });
 		redo.push({ key, run: run ?? ((r) => z + gauss(r) * 0.3) });
@@ -195,14 +203,14 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 	if (enough) {
 		add('resonance', (M.rate! - baseRate.offset) / baseRate.sd, pct(Math.exp(typicalRate!)), pct(Math.exp(lnExpected)),
 			`Interactions per post as a share of ${baseWord}, against accounts of similar size.`,
-			(r, idx) => (median(pick('residual', idx)) - baseRate.offset - gauss(r) * baseRate.se) / baseRate.sd);
+			(r, idx, unsure) => (median(pick('residual', idx)) - baseRate.offset - unsure * gauss(r) * baseRate.se) / baseRate.sd);
 
 		if (M.views !== null) {
 			const b = relative(spec.views, peersFor('views'));
 			const e = priorAt(spec.views, a.followers);
 			add('reach', (M.views - b.offset) / b.sd, pct(Math.exp(M.views + e)), pct(Math.exp(b.offset + e)),
 				`${spec.words.views[0].toUpperCase() + spec.words.views.slice(1)} per post as a share of ${spec.words.followers}. Over 100% means posts travel beyond the audience.`,
-				(r, idx) => (median(pick('views', idx)) - e - b.offset - gauss(r) * b.se) / b.sd);
+				(r, idx, unsure) => (median(pick('views', idx)) - e - b.offset - unsure * gauss(r) * b.se) / b.sd);
 		} else missing.push('reach');
 
 		if (M.effort !== null) {
@@ -211,7 +219,7 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 			const inv = (x: number) => 1 / (1 + Math.exp(-x));
 			add('depth', (M.effort - b.offset) / b.sd, pct(inv(M.effort + e)), pct(inv(b.offset + e)),
 				`Share of interactions that took real effort: ${spec.effort.map((f) => spec.words[f as 'comments']).join(' and ')}.`,
-				(r, idx) => (median(pick('effort', idx)) - e - b.offset - gauss(r) * b.se) / b.sd);
+				(r, idx, unsure) => (median(pick('effort', idx)) - e - b.offset - unsure * gauss(r) * b.se) / b.sd);
 		} else missing.push('depth');
 
 		const trend = window.filter((r) => r.rate !== null);
@@ -222,10 +230,14 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 		const p = mannKendall(trend.map((r) => r.rate!));
 		const zTrend = (change / 0.5) * (1 - p);
 		const zGrow = growth30 === null ? null : (growth30 - 0.01) / 0.02;
-		add('momentum', zGrow === null ? zTrend : 0.65 * clipZ(zTrend) + 0.35 * clipZ(zGrow),
+		const zNow = zGrow === null ? zTrend : 0.65 * clipZ(zTrend) + 0.35 * clipZ(zGrow);
+		// Standard error of a fitted change over n evenly spread posts, on the same scale as zTrend.
+		const wobble = (mad(trend.map((r) => r.rate!)) * Math.sqrt(12 / trend.length)) / 0.5 * (zGrow === null ? 0.7 : 0.45);
+		add('momentum', zNow,
 			`${change >= 0 ? '+' : '−'}${pct(Math.abs(Math.exp(change) - 1))}`, 'steady',
 			`Trend in engagement per post over ${Math.round(covered)} days. ${p < 0.1 ? 'Unlikely to be chance' : 'Could still be chance, so it counts for less'} (p = ${p.toFixed(2)}).` +
-				(growth30 !== null ? ` Followers ${growth30 >= 0 ? '+' : '−'}${pct(Math.abs(growth30))} a month.` : ''));
+				(growth30 !== null ? ` Followers ${growth30 >= 0 ? '+' : '−'}${pct(Math.abs(growth30))} a month.` : ''),
+			(r) => zNow + gauss(r) * wobble);
 
 		const typ = Math.log(postsPerWeek / spec.cadence) / 0.7;
 		const times = inWindow.map((r) => r.post.publishedAt);
@@ -252,14 +264,17 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 		return toScore((t / w) * 1.25);
 	};
 
-	let score: number | null = null, lo = 0, hi = 100, confidence: Gauge['confidence'] = 'None';
+	let score: number | null = null, lo = 0, hi = 100, noise = 0, confidence: Gauge['confidence'] = 'None';
 	if (enough) {
 		score = combine(pillars);
 		const r = rng(a.id);
-		const draws = Array.from({ length: quick ? 1 : 120 }, () => {
+		const draw = (n: number, unsure: number) => Array.from({ length: n }, () => {
 			const idx = window.map(() => Math.floor(r() * window.length));
-			return combine(redo.map(({ key, run }) => ({ key, z: run(r, idx) })));
+			return combine(redo.map(({ key, run }) => ({ key, z: run(r, idx, unsure) })));
 		});
+		const own = draw(60, 0), middle = mean(own);
+		noise = Math.sqrt(mean(own.map((x) => (x - middle) ** 2)));
+		const draws = quick ? [score] : draw(120, 1);
 		lo = Math.min(score, quantile(draws, 0.1));
 		hi = Math.max(score, quantile(draws, 0.9));
 		confidence = hi - lo < 20 ? 'Firm' : hi - lo < 34 ? 'Fair' : 'Tentative';
@@ -268,7 +283,7 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 	const posts = scorePosts(rows, baseRate);
 	const residualBy = formatAdjusted(rows.filter((r) => r.settled));
 	const g: Gauge = {
-		accountId: a.id, score, lo, hi, confidence, pillars, missing, settledPosts: window.length,
+		accountId: a.id, score, lo, hi, noise, confidence, pillars, missing, settledPosts: window.length,
 		peers: others.map((o) => ({ id: o.account.id, weight: sizeWeight(a.followers, o.account.followers) })).sort((x, y) => y.weight - x.weight),
 		rate: typicalRate === null ? null : Math.exp(typicalRate), expectedRate: enough ? Math.exp(lnExpected) : null, rateBase: spec.rateBase,
 		postsPerWeek, growth30, posts, residuals: vals(window, 'residual'),
@@ -493,7 +508,7 @@ function insightsOf(g: Gauge, a: Account, spec: PlatformSpec): Insight[] {
 	const best = g.formats[0], worst = g.formats[g.formats.length - 1];
 	if (best && best.lo > 1.05) {
 		const share = best.n / g.formats.reduce((s, f) => s + f.n, 0), name = best.format.toLowerCase();
-		if (share < 0.35) say('act', 1.4, times(best.lift), `Your best format is ${name}, and you rarely use it`, `It earns ${times(best.lift)} your typical engagement but is only ${pct(share)} of your posts.`, `Make at least every third post a ${name}.`);
+		if (share < 0.35) say('act', 1.4, times(best.lift), `Your best format is ${name}, and you rarely use it`, `It earns ${times(best.lift)} your typical engagement but is only ${pct(share)} of your posts.`, `Make at least every third post ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}.`);
 		else say('good', 0.8, times(best.lift), `Your best format is ${name}`, `It earns ${times(best.lift)} your typical engagement and is ${pct(share)} of your posts.`, 'Keep it as your main format.');
 	}
 	if (worst && worst !== best && worst.hi < 0.9 && worst.n >= 6)
