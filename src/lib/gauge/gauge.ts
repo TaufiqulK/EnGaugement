@@ -498,6 +498,9 @@ export function whatChanged(window: { post: Post; rate: number | null }[]): { fa
 	return null;
 }
 
+const RANK = { act: 0, good: 1, watch: 2 };
+export const byImportance = (x: Insight, y: Insight) => +!!y.urgent - +!!x.urgent || RANK[x.tone] - RANK[y.tone] || y.weight - x.weight;
+
 function insightsOf(g: Gauge, a: Account, spec: PlatformSpec, shift: { fact: string; fix: string } | null): Insight[] {
 	const out: Insight[] = [];
 	const say = (tone: Insight['tone'], weight: number, stat: string, title: string, body: string, action: string) => out.push({ tone, weight, stat, title, body, action });
@@ -553,6 +556,11 @@ function insightsOf(g: Gauge, a: Account, spec: PlatformSpec, shift: { fact: str
 		say('good', 0.55, depth.actual, 'People comment and share more than normal', `${depth.actual} of interactions are more than a quick like. Normal is ${depth.expected}.`, 'Reply to comments early, while the conversation is live.');
 	if (!g.peers.length)
 		say('watch', 0.4, '0', 'No rivals to compare with yet', `${a.name} is only measured against ${spec.rate.basis === 'guess' ? 'a rough starting guess' : 'published averages'}.`, 'Add two or three rivals to the same group for a fairer score.');
-	const rank = { act: 0, good: 1, watch: 2 };
-	return out.sort((x, y) => rank[x.tone] - rank[y.tone] || y.weight - x.weight);
+	// A post too young to score that has already passed the typical post's lifetime total.
+	const rising = g.posts.filter((p) => p.maturity > 0 && p.maturity < SETTLED && p.interactions >= 10 && p.lift >= 1.5).sort((x, y) => y.lift - x.lift)[0];
+	if (rising) {
+		const caption = a.posts.find((p) => p.id === rising.id)!.caption.trim(), name = caption ? `“${caption.length > 60 ? caption.slice(0, 57).trimEnd() + '…' : caption}”` : 'Your newest post';
+		out.push({ tone: 'good', urgent: true, weight: 9, stat: times(rising.lift), title: 'A new post is taking off', body: `${name} already has ${times(rising.lift)} the interactions of your typical post, and it is still collecting.`, action: 'Reply to the comments today, and consider putting a small budget behind it while it is climbing.' });
+	}
+	return out.sort(byImportance);
 }

@@ -4,6 +4,7 @@ import { gaugeAll, isRealChange, previousScores, relative, maturity, sizeWeight,
 import { benjaminiHochberg, mannKendall, phi, theilSen, winRate, rng, gauss } from '../src/lib/gauge/stats.ts';
 import { SPEC, priorAt } from '../src/lib/gauge/platforms.ts';
 import { sampleAccounts } from '../src/lib/gauge/sample.ts';
+import { takeaway } from '../src/lib/gauge/takeaway.ts';
 import { tierOf } from '../src/lib/gauge/tiers.ts';
 import type { Account, Post } from '../src/lib/gauge/types.ts';
 
@@ -161,4 +162,22 @@ test('a drop is explained by what the account stopped doing, and only when somet
 	assert.equal(whatChanged(rows((i) => (i % 2 ? ['Reel', -4] : ['Photo', -5]))), null);
 	// Dropping a format that did badly is not the reason for a fall.
 	assert.equal(whatChanged(rows((i) => (i < 20 && i % 2 ? ['Text', -7] : ['Photo', -5]))), null);
+});
+
+test('each post gets one lesson that matches its score', () => {
+	const part = (key: 'pull' | 'grip' | 'depth' | 'peers', score: number) => ({ key, score, z: 0 });
+	assert.equal(takeaway({ score: 90, lift: 4, parts: [part('pull', 95), part('grip', 60)] }, 'Reel')!.tone, 'good');
+	const bad = takeaway({ score: 20, lift: 0.3, parts: [part('pull', 50), part('grip', 5)] }, 'Reel')!;
+	assert.equal(bad.tone, 'act'); assert.match(bad.title, /scrolled past/);
+	assert.match(takeaway({ score: 52, lift: 1, parts: [part('pull', 55), part('peers', 50)] }, 'Reel')!.action, /Nothing to fix/);
+	assert.equal(takeaway({ score: null, lift: 1, parts: [] }, 'Reel'), null);
+});
+
+test('a new post that is taking off goes to the top, and an ordinary new post does not', () => {
+	const a = make('rise', 50_000, 1), typical = a.posts[20];
+	const fresh = (mult: number) => ({ ...a, posts: [...a.posts, { ...typical, id: 'new', caption: 'Look at this', publishedAt: NOW - 3 * 36e5, likes: typical.likes! * mult }] });
+	const [top] = run(fresh(4))[0].insights;
+	assert.equal(top.urgent, true); assert.match(top.body, /Look at this/);
+	assert.ok(!run(fresh(0.3))[0].insights.some((i) => i.urgent));
+	assert.ok(!run({ ...a, posts: [...a.posts, { ...typical, id: 'old', publishedAt: NOW - 20 * DAY, likes: typical.likes! * 9 }] })[0].insights.some((i) => i.urgent));
 });

@@ -7,7 +7,7 @@
 <ul class={{ wide }}>
 	{#each items as i (i.title + (i.where ?? ''))}
 		<li class={i.tone}>
-			<div class="top"><span class="tag">{LABEL[i.tone]}</span>{#if i.where}<a class="small" href={i.href}>{i.where}</a>{/if}</div>
+			<div class="top"><span class="tag">{i.urgent ? 'Act today' : LABEL[i.tone]}</span>{#if i.where}<a class="small" href={i.href}>{i.where}</a>{/if}</div>
 			<div class="main"><b class="stat">{i.stat}</b><div><h3>{i.title}</h3><p>{i.body}</p></div></div>
 			<p class="do"><b>Next step</b>{i.action}</p>
 		</li>

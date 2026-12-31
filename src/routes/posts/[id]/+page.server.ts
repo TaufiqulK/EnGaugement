@@ -18,5 +18,5 @@ export const load: PageServerLoad = ({ params, url }) => {
 	const ref = account.posts.filter((p) => recent.has(p.id)), same = ref.filter((p) => p.format === post.format);
 	const base = same.length >= 8 ? same : ref.length ? ref : account.posts;
 	const numbers = (Object.keys(LABEL) as Field[]).filter((f) => post[f] !== null).map((f) => ({ label: LABEL[f], value: post[f]!, typical: median(base.filter((p) => p[f] !== null).map((p) => p[f]!)) || 0 }));
-	return { post, score, numbers, compared: same.length >= 8 ? post.format.toLowerCase() : 'post', account: { id: account.id, name: account.name, platform: spec.name }, all, beats: score.score === null ? null : all.filter((s) => s < score.score!).length };
+	return { post, score, numbers, compared: same.length >= 8 ? post.format.toLowerCase() : 'post', account: { id: account.id, name: account.name, platform: spec.name, isMine: account.isMine }, all, beats: score.score === null ? null : all.filter((s) => s < score.score!).length };
 };

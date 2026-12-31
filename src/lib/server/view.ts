@@ -1,3 +1,4 @@
+import { byImportance } from '$lib/gauge/gauge';
 import { SPEC } from '$lib/gauge/platforms';
 import type { Account, Gauge, Post, PostScore } from '$lib/gauge/types';
 import { tierOf } from '$lib/gauge/tiers';
@@ -22,7 +23,6 @@ export const itemOf = ({ post, score, account }: Joined) => ({
 });
 
 const list = (xs: string[]) => new Intl.ListFormat('en').format(xs);
-const RANK = { act: 0, good: 1, watch: 2 };
 
 /** The whole situation in one plain sentence: what is working, and what needs attention. */
 export function headlineFor({ accounts, gauges }: Analysis): string {
@@ -38,7 +38,7 @@ export function headlineFor({ accounts, gauges }: Analysis): string {
 /** The most important advice first, one per account before any account gets a second. */
 export function adviceFor({ accounts, gauges }: Analysis, count: number) {
 	const all = accounts.filter((a) => a.isMine).flatMap((a) => gauges.get(a.id)!.insights.map((i) => ({ ...i, id: a.id, where: `${a.name} on ${SPEC[a.platform].name}` })))
-		.sort((a, b) => RANK[a.tone] - RANK[b.tone] || b.weight - a.weight);
+		.sort(byImportance);
 	const seen = new Set<string>(), first = all.filter((i) => !seen.has(i.id) && seen.add(i.id));
-	return [...first, ...all.filter((i) => !first.includes(i))].slice(0, count).sort((a, b) => RANK[a.tone] - RANK[b.tone]);
+	return [...first, ...all.filter((i) => !first.includes(i))].slice(0, count).sort(byImportance);
 }

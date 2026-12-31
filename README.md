@@ -14,6 +14,7 @@ EnGaugement scores social media accounts and posts from 0 to 100 by comparing th
 
 - **One clear score per account and per post**, from Flatlining to Iconic, with a likely range so you know how sure it is.
 - **Next steps, not just charts.** Every finding comes with the number behind it and one thing to do about it.
+- **Early warning.** A new post that is taking off goes to the top of the list, while there is still time to act.
 - **Up or down.** Each score shows its change since the previous period.
 - **A plan for next week**, built from the account's own best times and formats.
 - **Fair comparisons with rivals.** Audience size is taken out of the picture before two accounts are compared.

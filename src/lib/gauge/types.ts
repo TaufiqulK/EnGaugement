@@ -74,6 +74,8 @@ export interface TimeCell { day: number; block: number; n: number; z: number }
 export interface Pattern { label: string; effect: number; q: number; n: number }
 export interface Insight {
 	tone: 'good' | 'watch' | 'act';
+	/** Worth acting on today, so it goes above everything else. */
+	urgent?: boolean;
 	/** The number that makes the point, shown large. */
 	stat: string;
 	title: string;
