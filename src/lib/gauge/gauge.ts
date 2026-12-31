@@ -290,7 +290,7 @@ function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): 
 		weeks: weeksOf(rows, now), months: monthsOf(rows, now), formats: formatsOf(window, a.id),
 		timing: timingOf(residualBy), patterns: patternsOf(residualBy), insights: [], plan: null
 	};
-	g.insights = insightsOf(g, a, spec);
+	g.insights = insightsOf(g, a, spec, whatChanged(window));
 	g.plan = planOf(g, spec);
 	return g;
 }
@@ -479,7 +479,26 @@ function planOf(g: Gauge, spec: PlatformSpec): Plan | null {
 const DAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
 const BLOCKS = ['midnight and 4am', '4 and 8am', '8am and noon', 'noon and 4pm', '4 and 8pm', '8pm and midnight'];
 
-function insightsOf(g: Gauge, a: Account, spec: PlatformSpec): Insight[] {
+/**
+ * What the account did differently in the second half of the period: posted less, or moved
+ * away from a format that works. Says nothing unless the shift is large.
+ */
+export function whatChanged(window: { post: Post; rate: number | null }[]): { fact: string; fix: string } | null {
+	if (window.length < 12) return null;
+	const first = window[0].post.publishedAt, last = window[window.length - 1].post.publishedAt, mid = (first + last) / 2;
+	const before = window.filter((r) => r.post.publishedAt < mid), after = window.filter((r) => r.post.publishedAt >= mid);
+	if (before.length < 5 || after.length < 3) return null;
+	// Judge formats on the first half only, so the later drop cannot colour the answer.
+	const all = median(vals(before as Row[], 'rate'));
+	const share = (rs: typeof window, f: string) => rs.filter((r) => r.post.format === f).length / rs.length;
+	const lost = [...new Set(before.map((r) => r.post.format))].map((f) => ({ f, was: share(before, f), is: share(after, f), n: before.filter((r) => r.post.format === f).length, lift: median(vals(before.filter((r) => r.post.format === f) as Row[], 'rate')) - all }))
+		.filter((x) => x.n >= 3 && x.lift > 0.1 && x.was - x.is >= 0.2).sort((x, y) => y.was - y.is - (x.was - x.is))[0];
+	if (lost) return { fact: `${lost.f} posts, which did well for you, went from ${pct(lost.was)} of your posts to ${lost.is ? pct(lost.is) : 'none'}.`, fix: `Bring back the ${lost.f.toLowerCase()} format, and see if engagement follows.` };
+	if (after.length <= before.length * 0.6) return { fact: `You also posted less: ${after.length} posts in the second half against ${before.length} in the first.`, fix: 'Get back to your earlier posting pace first, then look at the content.' };
+	return null;
+}
+
+function insightsOf(g: Gauge, a: Account, spec: PlatformSpec, shift: { fact: string; fix: string } | null): Insight[] {
 	const out: Insight[] = [];
 	const say = (tone: Insight['tone'], weight: number, stat: string, title: string, body: string, action: string) => out.push({ tone, weight, stat, title, body, action });
 	const P = Object.fromEntries(g.pillars.map((p) => [p.key, p])) as Partial<Record<PillarKey, Pillar>>;
@@ -491,21 +510,27 @@ function insightsOf(g: Gauge, a: Account, spec: PlatformSpec): Insight[] {
 	const { reach, resonance, momentum, rhythm, consistency, depth } = P;
 	const audience = spec.rateBase === 'followers' ? spec.words.followers : 'viewers';
 
+	const best = g.formats[0], worst = g.formats[g.formats.length - 1];
+	const slot = [...g.timing].filter((c) => c.n >= 4).sort((x, y) => y.z - x.z)[0];
+	const goodSlot = slot && slot.z > 0.2 ? `${DAYS[slot.day]} between ${BLOCKS[slot.block]}` : null;
+	// Advice from the account's own results when there is any, general advice when there is not.
+	const wider = [best && best.lo > 1 && g.formats.length > 1 ? `lean on ${best.format.toLowerCase()} posts, your best format` : '', goodSlot ? `post on ${goodSlot}, your best time` : ''].filter(Boolean).join(', and ');
+	const moreReach = wider ? `${wider[0].toUpperCase()}${wider.slice(1)}.` : 'Try a format you have not used yet, and vary the time of day until one stands out.';
+
 	if (reach && resonance && reach.z > 0.4 && resonance.z < -0.3)
 		say('act', 1 + Math.abs(resonance.z), resonance.actual, 'People see your posts but don’t react', `Your reach is better than normal, but only ${resonance.actual} react. Normal for your size is ${resonance.expected}.`, 'Open with a stronger first line, and end each post by asking for one specific response.');
 	else if (reach && resonance && reach.z < -0.4 && resonance.z > 0.3)
 		say('act', 1 + Math.abs(reach.z), reach.actual, 'Good posts, but too few people see them', `People who see your posts react well, but views are ${reach.actual} of ${spec.words.followers}. Normal is ${reach.expected}.`, 'Team up with another account, or put a small budget behind a post that already did well.');
 	else if (resonance && resonance.z < -0.5)
-		say('act', 1 + Math.abs(resonance.z), resonance.actual, 'Too few people react', `${resonance.actual} of your ${audience} react to a typical post. Normal for your size is ${resonance.expected}.`, 'Look at your five best posts below and make the next three in the same style.');
+		say('act', 1 + Math.abs(resonance.z), resonance.actual, 'Too few people react', `${resonance.actual} of your ${audience} react to a typical post. Normal for your size is ${resonance.expected}.`, wider ? `${moreReach} Use your best posts below as the model.` : 'Look at your best posts below and make the next three in the same style.');
 	else if (reach && reach.z < -0.6)
-		say('act', 1 + Math.abs(reach.z), reach.actual, 'Too few people see your posts', `Views are ${reach.actual} of your ${spec.words.followers}. Normal is ${reach.expected}.`, 'Try formats the platform is pushing, and post when your audience is most active.');
+		say('act', 1 + Math.abs(reach.z), reach.actual, 'Too few people see your posts', `Views are ${reach.actual} of your ${spec.words.followers}. Normal is ${reach.expected}.`, moreReach);
 	else if (resonance && resonance.z > 0.6)
 		say('good', resonance.z, resonance.actual, 'People react more than normal', `${resonance.actual} of your ${audience} react to a typical post. Normal for your size is ${resonance.expected}.`, 'Keep the current style. This is your strongest base to grow from.');
 
 	if (momentum && momentum.z > 0.6) say('good', momentum.z, momentum.actual, 'Engagement is going up', 'Each post is earning more than it did at the start of this period.', 'Write down what you changed recently, and keep doing it.');
-	if (momentum && momentum.z < -0.6) say('act', 1 + Math.abs(momentum.z), momentum.actual, 'Engagement is going down', 'Each post is earning less than it did at the start of this period.', 'Compare your last ten posts with the ten before. Bring back what you stopped doing.');
+	if (momentum && momentum.z < -0.6) say('act', 1 + Math.abs(momentum.z), momentum.actual, 'Engagement is going down', `Each post is earning less than it did at the start of this period.${shift ? ` ${shift.fact}` : ''}`, shift?.fix ?? 'Compare your last ten posts with the ten before. Look for a topic or style you dropped.');
 
-	const best = g.formats[0], worst = g.formats[g.formats.length - 1];
 	if (best && best.lo > 1.05) {
 		const share = best.n / g.formats.reduce((s, f) => s + f.n, 0), name = best.format.toLowerCase();
 		if (share < 0.35) say('act', 1.4, times(best.lift), `Your best format is ${name}, and you rarely use it`, `It earns ${times(best.lift)} your typical engagement but is only ${pct(share)} of your posts.`, `Make at least every third post ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name}.`);
@@ -513,7 +538,6 @@ function insightsOf(g: Gauge, a: Account, spec: PlatformSpec): Insight[] {
 	}
 	if (worst && worst !== best && worst.hi < 0.9 && worst.n >= 6)
 		say('watch', 0.9, times(worst.lift), `Your weakest format is ${worst.format.toLowerCase()}`, `It earns ${times(worst.lift)} your typical engagement across ${worst.n} posts.`, 'Post it less, or try a clearly different approach.');
-	const slot = [...g.timing].filter((c) => c.n >= 4).sort((x, y) => y.z - x.z)[0];
 	if (slot && slot.z > 0.35)
 		say('good', 0.6, DAYS[slot.day].slice(0, 3), `Best time: ${DAYS[slot.day]} between ${BLOCKS[slot.block]}`, `Your ${slot.n} posts in that slot did better than your usual.`, 'Save your strongest post of the week for this slot.');
 	const pat = g.patterns.find((p) => p.q < 0.1);

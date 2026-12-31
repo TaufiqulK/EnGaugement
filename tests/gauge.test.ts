@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { gaugeAll, isRealChange, previousScores, relative, maturity, sizeWeight, targetPace, WEIGHTS } from '../src/lib/gauge/gauge.ts';
+import { gaugeAll, isRealChange, previousScores, relative, maturity, sizeWeight, targetPace, whatChanged, WEIGHTS } from '../src/lib/gauge/gauge.ts';
 import { benjaminiHochberg, mannKendall, phi, theilSen, winRate, rng, gauss } from '../src/lib/gauge/stats.ts';
 import { SPEC, priorAt } from '../src/lib/gauge/platforms.ts';
 import { sampleAccounts } from '../src/lib/gauge/sample.ts';
@@ -152,4 +152,13 @@ test('an account that never changes is rarely called up or down, and a real jump
 	};
 	const still = rate(1), jumped = rate(2.2);
 	assert.ok(still < 0.2, `${still} false alarms`); assert.ok(jumped > 0.8, `${jumped} noticed`);
+});
+
+test('a drop is explained by what the account stopped doing, and only when something changed', () => {
+	const rows = (plan: (i: number) => [string, number] | null) => Array.from({ length: 40 }, (_, i) => { const p = plan(i); return p && { post: { ...make('w', 1000, 1, { n: 1 }).posts[0], format: p[0], publishedAt: NOW - (80 - i * 2) * DAY }, rate: p[1] }; }).filter((x) => x !== null);
+	assert.match(whatChanged(rows((i) => (i < 20 && i % 2 ? ['Reel', -4] : ['Photo', -5])))!.fact, /Reel posts.*50% of your posts to none/);
+	assert.match(whatChanged(rows((i) => (i < 20 || i % 3 === 0 ? ['Photo', -5] : null)))!.fact, /posted less/);
+	assert.equal(whatChanged(rows((i) => (i % 2 ? ['Reel', -4] : ['Photo', -5]))), null);
+	// Dropping a format that did badly is not the reason for a fall.
+	assert.equal(whatChanged(rows((i) => (i < 20 && i % 2 ? ['Text', -7] : ['Photo', -5]))), null);
 });
