@@ -1,0 +1,10 @@
+data
+build
+.svelte-kit
+.vercel
+node_modules
+docs
+tests
+.env*
+*.db*
+*.key
