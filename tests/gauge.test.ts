@@ -1,6 +1,6 @@
-import test from 'node:test';
+import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { gaugeAll, relative, maturity, sizeWeight, WEIGHTS } from '../src/lib/gauge/gauge.ts';
+import { gaugeAll, previousScores, relative, maturity, sizeWeight, targetPace, WEIGHTS } from '../src/lib/gauge/gauge.ts';
 import { benjaminiHochberg, mannKendall, phi, theilSen, winRate, rng, gauss } from '../src/lib/gauge/stats.ts';
 import { SPEC, priorAt } from '../src/lib/gauge/platforms.ts';
 import { sampleAccounts } from '../src/lib/gauge/sample.ts';
@@ -115,4 +115,28 @@ test('scores are deterministic, bounded and spread over the tiers on sample data
 	console.log(`${accounts.reduce((s, x) => s + x.posts.length, 0)} posts in ${ms.toFixed(0)}ms`);
 	assert.ok(new Set(a.map((g) => tierOf(g.score!).name)).size >= 3);
 	for (const g of a) for (const i of g.insights) assert.ok(i.stat && i.action && !/NaN|undefined/.test(JSON.stringify(i)), JSON.stringify(i));
+});
+
+test('the previous period is scored on its own posts, and only when history reaches it', () => {
+	const now = make('p', 50_000, 1.8), early = make('p', 50_000, 0.6);
+	const both = { ...now, posts: [...early.posts.map((p) => ({ ...p, id: 'e' + p.id, publishedAt: p.publishedAt - 90 * DAY })), ...now.posts].sort((x, y) => x.publishedAt - y.publishedAt) };
+	const was = previousScores([both], { days: 90, now: NOW }).get('p')!;
+	assert.ok(run(both)[0].score! - was > 15, `${was} to ${run(both)[0].score}`);
+	assert.equal(previousScores([now], { days: 90, now: NOW }).size, 0);
+	// Looking back must agree with having scored it at the time.
+	const then = gaugeAll([{ ...both, posts: both.posts.filter((p) => p.publishedAt <= NOW - 90 * DAY) }], { days: 90, now: NOW - 90 * DAY, asOf: NOW })[0].score!;
+	near(was, then, 1e-9);
+});
+
+test('the weekly plan uses different days, sensible formats and a reachable pace', () => {
+	assert.equal(targetPace(1, 4), 2); assert.equal(targetPace(6, 4), 6); assert.equal(targetPace(163, 5), 7); assert.equal(targetPace(0.1, 4), 1);
+	const accounts = sampleAccounts(NOW);
+	for (const g of run(...accounts)) {
+		if (!g.plan) continue;
+		const { slots, perWeek } = g.plan, used = new Set(g.posts.length ? accounts.find((a) => a.id === g.accountId)!.posts.map((p) => p.format) : []);
+		assert.ok(slots.length >= 1 && slots.length <= perWeek);
+		assert.equal(new Set(slots.map((s) => s.day)).size, slots.length);
+		for (const s of slots) assert.ok(used.has(s.format), s.format);
+	}
+	assert.equal(run(make('tiny', 5000, 1, { n: 6 }))[0].plan, null);
 });

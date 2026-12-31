@@ -1,5 +1,5 @@
 import type {
-	Account, Counts, Field, FormatRow, Gauge, Insight, Month, Pattern, Pillar, PillarKey, Post, PostScore, Week, TimeCell
+	Account, Counts, Field, FormatRow, Gauge, Insight, Month, Pattern, Pillar, PillarKey, Plan, Post, PostScore, Week, TimeCell
 } from './types.ts';
 import { SPEC, priorAt, type PlatformSpec, type Prior } from './platforms.ts';
 import { benjaminiHochberg, clamp, gauss, mad, mannKendall, mean, median, phi, quantile, rng, theilSen, topShare } from './stats.ts';
@@ -98,9 +98,9 @@ const medianOr = (xs: number[]) => (xs.length >= MIN_POSTS ? median(xs) : null);
 const SWING: Prior = { points: [[1e4, 0.75]], spread: 0.4, strength: 2, basis: 'guess', source: '' };
 const swingOf = (xs: number[]) => Math.log(Math.max(0.12, mad(xs)));
 
-function measure(a: Account, now: number, days: number): Measures {
+function measure(a: Account, { now, days, asOf = now }: Options): Measures {
 	const spec = SPEC[a.platform];
-	const rows = a.posts.map((p) => toRow(a, spec, p, now, now - days * DAY)).sort((x, y) => x.post.publishedAt - y.post.publishedAt);
+	const rows = a.posts.map((p) => toRow(a, spec, p, asOf, now - days * DAY)).sort((x, y) => x.post.publishedAt - y.post.publishedAt);
 	const window = rows.filter((r) => r.settled && r.inWindow);
 	const minus = (x: number | null, e: number) => (x === null ? null : x - e);
 	const rates = vals(window, 'rate');
@@ -130,12 +130,31 @@ export function relative(prior: Prior, peers: { value: number; weight: number }[
 /** Closer in size counts for more: 10x apart is worth about 0.6 of a peer, 100x about 0.13. */
 export const sizeWeight = (a: number, b: number) => Math.exp(-(Math.log10((a + 1) / (b + 1)) ** 2) / 2);
 
-export function gaugeAll(accounts: Account[], opts: { days: number; now: number }): Gauge[] {
-	const all = accounts.map((a) => measure(a, opts.now, opts.days));
+interface Options {
+	days: number; now: number;
+	/** When the numbers were read, if that is later than `now`. Used to look back in time. */
+	asOf?: number;
+	/** Skip the resampled range, for when only the score is needed. */
+	quick?: boolean;
+}
+
+export function gaugeAll(accounts: Account[], opts: Options): Gauge[] {
+	const all = accounts.map((a) => measure(a, opts));
 	return all.map((m) => gaugeOne(m, all, opts));
 }
 
-function gaugeOne(M: Measures, all: Measures[], { days, now }: { days: number; now: number }): Gauge {
+/**
+ * Scores for the period just before this one, so a score can be shown as up or down.
+ * Accounts whose history does not reach back far enough are left out instead of guessed.
+ */
+export function previousScores(accounts: Account[], { days, now }: { days: number; now: number }): Map<string, number> {
+	const end = now - days * DAY;
+	const then = accounts.map((a) => ({ ...a, followers: followersAt(a, end), posts: a.posts.filter((p) => p.publishedAt <= end), snapshots: a.snapshots.filter((s) => s.at <= end) }));
+	const reaches = new Set(then.filter((a) => a.posts.some((p) => p.publishedAt <= end - days * DAY * 0.6)).map((a) => a.id));
+	return new Map(gaugeAll(then, { days, now: end, asOf: now, quick: true }).filter((g) => g.score !== null && reaches.has(g.accountId)).map((g) => [g.accountId, g.score!]));
+}
+
+function gaugeOne(M: Measures, all: Measures[], { days, now, quick }: Options): Gauge {
 	const { account: a, spec, rows, window } = M;
 	const others = all.filter((o) => o !== M && o.account.platform === a.platform && o.account.cohort === a.cohort && o.window.length >= MIN_POSTS);
 	const peersFor = (k: 'rate' | 'views' | 'effort' | 'swing') =>
@@ -237,7 +256,7 @@ function gaugeOne(M: Measures, all: Measures[], { days, now }: { days: number; n
 	if (enough) {
 		score = combine(pillars);
 		const r = rng(a.id);
-		const draws = Array.from({ length: 120 }, () => {
+		const draws = Array.from({ length: quick ? 1 : 120 }, () => {
 			const idx = window.map(() => Math.floor(r() * window.length));
 			return combine(redo.map(({ key, run }) => ({ key, z: run(r, idx) })));
 		});
@@ -254,9 +273,10 @@ function gaugeOne(M: Measures, all: Measures[], { days, now }: { days: number; n
 		rate: typicalRate === null ? null : Math.exp(typicalRate), expectedRate: enough ? Math.exp(lnExpected) : null, rateBase: spec.rateBase,
 		postsPerWeek, growth30, posts, residuals: vals(window, 'residual'),
 		weeks: weeksOf(rows, now), months: monthsOf(rows, now), formats: formatsOf(window, a.id),
-		timing: timingOf(residualBy), patterns: patternsOf(residualBy), insights: []
+		timing: timingOf(residualBy), patterns: patternsOf(residualBy), insights: [], plan: null
 	};
 	g.insights = insightsOf(g, a, spec);
+	g.plan = planOf(g, spec);
 	return g;
 }
 
@@ -418,6 +438,29 @@ function patternsOf(rs: { post: Post; v: number }[]): Pattern[] {
 	return tests.map(({ p: _, ...t }, i) => ({ ...t, q: qs[i] })).sort((x, y) => x.q - y.q);
 }
 
+/** A realistic next step: keep a healthy pace, or grow a slow one by about half, up to typical. */
+export const targetPace = (now: number, typical: number) =>
+	clamp(Math.round(now >= typical ? now : Math.min(typical, now * 1.5 + 0.5)), 1, 7);
+
+/** Next week, drawn from the account's own results: its best times, and mostly its best format. */
+function planOf(g: Gauge, spec: PlatformSpec): Plan | null {
+	const tried = g.timing.filter((c) => c.n > 0);
+	if (tried.reduce((s, c) => s + c.n, 0) < 12 || !g.formats.length) return null;
+	const perWeek = targetPace(g.postsPerWeek, spec.cadence);
+	// One slot a day. `z` is already pulled toward zero when a slot has few posts behind it.
+	const days = new Set<number>();
+	const slots = tried.sort((x, y) => y.z - x.z || y.n - x.n).filter((c) => !days.has(c.day) && days.add(c.day)).slice(0, perWeek);
+	// Leave out formats that clearly underperform, then give the best one about half the week.
+	const usable = g.formats.filter((f, i) => i === 0 || f.hi >= 0.9);
+	const rest = usable.length > 1 ? usable.slice(1) : usable;
+	const main = usable[0].lo > 1 ? Math.ceil(slots.length / 2) : Math.ceil(slots.length / usable.length);
+	const habit = g.patterns.find((p) => p.q < 0.1 && p.effect > 0.5 && !p.label.startsWith('Posting'));
+	return {
+		perWeek, tip: habit?.label ?? null,
+		slots: slots.map((c, i) => ({ day: c.day, block: c.block, n: c.n, proven: c.n >= 4 && c.z > 0.2, format: i < main ? usable[0].format : rest[(i - main) % rest.length].format })).sort((x, y) => x.day - y.day)
+	};
+}
+
 const DAYS = ['Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays', 'Sundays'];
 const BLOCKS = ['midnight and 4am', '4 and 8am', '8am and noon', 'noon and 4pm', '4 and 8pm', '8pm and midnight'];
 
@@ -464,7 +507,7 @@ function insightsOf(g: Gauge, a: Account, spec: PlatformSpec): Insight[] {
 		say(up ? 'good' : 'watch', 0.5, pct(pat.effect), `${pat.label} goes with ${up ? 'better' : 'weaker'} posts`, `These posts beat your others ${pct(pat.effect)} of the time. 50% would mean no difference.`, up ? 'Do it more often on purpose, and see if the gap holds.' : 'Try a few posts without it, and see if they do better.');
 	}
 	if (rhythm && rhythm.z < -0.6)
-		say('act', 0.8 + Math.abs(rhythm.z), g.postsPerWeek.toFixed(1), g.postsPerWeek < spec.cadence * 0.7 ? 'You don’t post often enough' : 'Long gaps between posts', `You post ${rhythm.actual}. Typical on ${spec.name} is ${rhythm.expected}. ${rhythm.note.split('. ')[1] ?? ''}`, `Plan ${Math.max(1, Math.round(Math.min(spec.cadence, g.postsPerWeek * 1.5 + 0.5)))} posts a week for the next month, on fixed days.`);
+		say('act', 0.8 + Math.abs(rhythm.z), g.postsPerWeek.toFixed(1), g.postsPerWeek < spec.cadence * 0.7 ? 'You don’t post often enough' : 'Long gaps between posts', `You post ${rhythm.actual}. Typical on ${spec.name} is ${rhythm.expected}. ${rhythm.note.split('. ')[1] ?? ''}`, `Plan ${targetPace(g.postsPerWeek, spec.cadence)} posts a week for the next month, on fixed days.`);
 	if (consistency && consistency.z < -0.7)
 		say('watch', 0.7, consistency.actual, 'A few hits do most of the work', `Results swing widely from post to post. ${consistency.note.split('. ')[1]}`, 'Turn your best post into a repeating series.');
 	if (depth && depth.z > 0.7)

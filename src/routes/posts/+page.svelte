@@ -5,6 +5,7 @@
 	import { compact, day } from '$lib/ui/format';
 	let { data } = $props();
 	const at = (n: number) => { const u = new URL(page.url); u.searchParams.set('page', String(n)); return u.pathname + u.search; };
+	const file = $derived.by(() => { const u = new URLSearchParams(page.url.search); u.delete('page'); return `/posts/download${u.size ? `?${u}` : ''}`; });
 	function apply(e: Event) {
 		const form = (e.currentTarget as HTMLElement).closest('form')!, u = new URL(page.url);
 		u.search = '';
@@ -29,6 +30,7 @@
 	<label class="field">Sort by<select name="sort" value={data.filter.sort} onchange={apply}><option value="new">Newest</option><option value="score">Highest score</option><option value="low">Lowest score</option><option value="views">Most views</option><option value="interactions">Most interactions</option></select></label>
 	<label class="field grow">Caption contains<input name="q" type="search" value={data.filter.q} /></label>
 	<button class="btn">Search</button>
+	{#if data.total}<a class="btn quiet" href={file} download data-sveltekit-reload data-sveltekit-preload-data="off">Download as CSV</a>{/if}
 </form>
 
 <section class="sheet scroll">

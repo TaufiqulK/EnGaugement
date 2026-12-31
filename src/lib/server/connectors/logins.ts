@@ -91,7 +91,9 @@ export const fetchLinkedin: FetchAccount = async (t, { session: s }) => {
 		for (let i = 0; i < ids.length; i += 20) {
 			const batch = ids.slice(i, i + 20).map(encodeURIComponent);
 			const url = `${LI}/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=${author}&`;
-			const res = await getJson('LinkedIn', `${url}${param}=List(${batch.join(',')})`, li(s));
+			// LinkedIn documents shares as List(...) but ugcPosts as an indexed list, so accept either.
+			const res = await getJson('LinkedIn', `${url}${param}=List(${batch.join(',')})`, li(s))
+				.catch(() => getJson('LinkedIn', url + batch.map((id, n) => `${param}[${n}]=${id}`).join('&'), li(s)));
 			for (const e of res.elements ?? []) stats.set(e.share ?? e.ugcPost, e.totalShareStatistics);
 		}
 	}

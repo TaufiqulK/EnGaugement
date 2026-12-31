@@ -83,6 +83,9 @@ export interface Insight {
 	/** How much it matters, for ordering. */
 	weight: number;
 }
+/** One suggested post for the coming week. */
+export interface PlanSlot { day: number; block: number; format: string; n: number; proven: boolean }
+export interface Plan { slots: PlanSlot[]; perWeek: number; tip: string | null }
 export interface Month { start: number; posts: number; views: number; interactions: number }
 
 export interface Gauge {
@@ -110,4 +113,6 @@ export interface Gauge {
 	timing: TimeCell[];
 	patterns: Pattern[];
 	insights: Insight[];
+	/** null when there are too few posts to suggest anything honest. */
+	plan: Plan | null;
 }

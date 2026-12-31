@@ -15,7 +15,7 @@ export const load: PageServerLoad = ({ params, url }) => {
 	const row = accountRow(a.id);
 	return {
 		account: { id: a.id, name: a.name, handle: a.handle, url: a.url, platform: spec.name, followers: a.followers, isMine: a.isMine, cohort: a.cohort, word: spec.words.followers, source: a.source, syncedAt: row?.synced_at ?? null, syncError: row?.sync_error ?? null },
-		gauge, snapshots: a.snapshots.map((s) => ({ at: s.at, value: s.followers })), basis: spec.rate.basis,
+		gauge, change: an.change.get(a.id) ?? null, snapshots: a.snapshots.map((s) => ({ at: s.at, value: s.followers })), basis: spec.rate.basis,
 		peers: gauge.peers.slice(0, 6).map((p) => ({ id: p.id, name: an.accounts.find((x) => x.id === p.id)!.name, weight: p.weight })),
 		dots: joined.map((j) => ({ id: j.post.id, at: j.post.publishedAt, lift: j.score.lift, score: j.score.score, caption: j.post.caption, interactions: j.score.interactions, format: j.post.format })),
 		hasViews: a.posts.some((p) => p.views !== null),

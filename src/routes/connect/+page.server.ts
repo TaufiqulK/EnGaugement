@@ -47,7 +47,7 @@ const all: Actions = {
 			if (!(file instanceof File) || !file.size) throw new FriendlyError('Choose a CSV file first.');
 			if (file.size > 10_000_000) throw new FriendlyError('That file is over 10 MB. Export a shorter period.');
 			const r = importCsv(await file.text(), { platform, handle: text(d, 'handle'), followers: Number(text(d, 'followers').replace(/[,\s]/g, '')), isMine: text(d, 'side') === 'mine', cohort: text(d, 'cohort') });
-			return { form: 'csv', done: `Imported ${r.posts} posts${r.skipped ? `, skipping ${r.skipped} rows without a readable date` : ''}. Read these columns: ${r.columns.join(', ')}.`, id: r.id };
+			return { form: 'csv', done: `Imported ${r.posts} posts${r.skipped ? `, skipping ${r.skipped} rows without a readable date` : ''}. Read these columns: ${r.columns.join(', ')}.${r.dates ? ` Dates like 05/06 were read ${r.dates} first.` : ''}`, id: r.id };
 		} catch (e) { return oops('csv', e); }
 	},
 	keys: async ({ request }) => {

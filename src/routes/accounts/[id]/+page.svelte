@@ -1,5 +1,7 @@
 <script lang="ts">
 	import Dial from '$lib/ui/Dial.svelte';
+	import Change from '$lib/ui/Change.svelte';
+	import Plan from '$lib/ui/Plan.svelte';
 	import Advice from '$lib/ui/Advice.svelte';
 	import PostList from '$lib/ui/PostList.svelte';
 	import Pillars from '$lib/charts/Pillars.svelte';
@@ -16,6 +18,7 @@
 	const tier = $derived(g.score === null ? null : tierOf(g.score));
 	const findings = $derived(g.patterns.filter((p) => p.q < 0.2).slice(0, 4));
 	const ranked = $derived([...g.pillars].sort((x, y) => y.score - x.score));
+	const low = $derived(ranked[ranked.length - 1]);
 	const SURE = { Firm: 'Quite certain', Fair: 'Fairly certain', Tentative: 'A rough estimate', None: '' };
 </script>
 
@@ -30,18 +33,22 @@
 	<section class="sheet top">
 		<div class="dial">
 			<Dial score={g.score} lo={g.lo} hi={g.hi} label="{a.name} on {a.platform}" />
-			{#if tier}<p class="mean">{tier.meaning}</p>
+			{#if tier}<p class="mean">{tier.meaning}</p><Change points={data.change} days={data.days} />
 				<p class="small soft">{SURE[g.confidence]}: between {Math.round(g.lo)} and {Math.round(g.hi)}, from {g.settledPosts} posts.</p>{/if}
 		</div>
 		<div>
 			{#if tier}
-				<div class="ends"><p class="up"><span>Strongest area</span><b>{PILLAR_NAMES[ranked[0].key]}</b></p><p class="down"><span>Weakest area</span><b>{PILLAR_NAMES[ranked[ranked.length - 1].key]}</b></p></div>
+				<div class="ends"><p class="up"><span>Strongest area</span><b>{PILLAR_NAMES[ranked[0].key]}</b></p><p class={low.score < 42 ? 'down' : 'even'}><span>{low.score < 42 ? 'Weakest area' : 'Lowest, but fine'}</span><b>{PILLAR_NAMES[low.key]}</b></p></div>
 				<Pillars pillars={g.pillars} missing={g.missing} />
 			{:else}<h2>No score yet</h2><p>A score needs at least 5 posts that have had time to collect engagement. There are {g.settledPosts} in this period, so try a longer one.</p>{/if}
 		</div>
 	</section>
 
 	<section class="deep"><h2>What to do next</h2><Advice wide items={g.insights} /></section>
+
+	{#if a.isMine && g.plan}
+	<section class="sheet"><div class="head"><div><h2>A plan for next week</h2><p class="sub small">{g.plan.slots.length} {g.plan.slots.length === 1 ? 'post' : 'posts'}, built from this account’s own results: its best times, and mostly its best format.</p></div></div><Plan plan={g.plan} /></section>
+	{/if}
 
 	{#if g.score !== null}
 	<div class="cols">
@@ -106,7 +113,7 @@
 	.mean { font-size: 1.2rem; font-weight: 700; line-height: 1.25; text-wrap: balance; }
 	.ends { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; margin-bottom: 0.8rem; }
 	.ends p { border-radius: 10px; padding: 0.6rem 0.9rem; } .ends span { display: block; font-size: 0.875rem; } .ends b { font-size: 1.25rem; font-weight: 700; }
-	.up { background: #dfe8cc; } .down { background: #f3d6c5; }
+	.up { background: #dfe8cc; } .down { background: #f3d6c5; } .even { background: var(--sheet-deep); }
 	.fit { align-self: start; display: grid; gap: 0.9rem; }
 	dl { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 	dt { font-size: 0.875rem; color: var(--ink-2); } dd { font-size: 1.7rem; font-weight: 600; line-height: 1.2; }

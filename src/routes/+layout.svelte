@@ -4,7 +4,7 @@
 	import { enhance } from '$app/forms';
 	import { tierOf } from '$lib/gauge/tiers';
 	let { children, data } = $props();
-	const NAV = [['/', 'Overview'], ['/posts', 'Posts'], ['/rivals', 'Rivals'], ['/connect', 'Accounts'], ['/method', 'How scoring works']];
+	const NAV = [['/', 'Overview'], ['/posts', 'Posts'], ['/rivals', 'Rivals'], ['/report', 'Report'], ['/connect', 'Accounts'], ['/method', 'How scoring works']];
 	const here = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
 	const timed = $derived(!['/connect', '/method'].some((p) => page.url.pathname.startsWith(p)));
 	const LABEL: Record<number, string> = { 30: '30 days', 90: '90 days', 180: '6 months', 365: 'Year' };
@@ -73,10 +73,11 @@
 	.period { float: right; display: flex; background: var(--sheet-deep); border-radius: 9px; padding: 3px; margin: 0.35rem 0 0.5rem 1.5rem; }
 	.period a { text-decoration: none; padding: 0.3rem 0.8rem; border-radius: 7px; font-size: 0.875rem; font-weight: 500; }
 	.period a[aria-current] { background: var(--sheet); }
+	@media print { header, .note, .period { display: none; } .app { display: block; } .body { padding: 0; } }
 	@media (max-width: 860px) {
 		.app { grid-template-columns: minmax(0, 1fr); }
 		header { position: static; height: auto; padding: 1rem 1rem 0; gap: 0.8rem; }
-		nav { display: flex; overflow-x: auto; margin: 0 -1rem; padding: 0 1rem; scrollbar-width: none; } nav a { white-space: nowrap; }
+		nav { display: flex; flex-wrap: wrap; margin: 0 -0.4rem; } nav a { white-space: nowrap; padding: 0.4rem 0.55rem; }
 		.mine { display: none; }
 		.body { padding-top: 1rem; }
 		.period { float: none; width: fit-content; margin: 0 0 1rem; }

@@ -74,3 +74,13 @@ th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; }
 .deep { background: var(--deep); color: var(--on-deep); border-radius: 16px; padding: clamp(1.1rem, 2.6vw, 2rem); }
 .deep > h2 { font-size: 2rem; margin-bottom: 1.1rem; }
 .deep :focus-visible { outline-color: var(--on-deep); }
+
+@media print {
+	@page { margin: 14mm; }
+	html { background: #fff; font-size: 11pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+	.btn { display: none; }
+	.stack { gap: 1.1rem; }
+	.sheet { background: none; padding: 0; border-radius: 0; overflow: visible; }
+	.deep { background: none; color: var(--ink); padding: 0; }
+	.sheet li, tr { break-inside: avoid; } h2 { break-after: avoid; }
+}

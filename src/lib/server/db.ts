@@ -57,6 +57,7 @@ export function tx<T>(fn: () => T): T {
 let key: Buffer | undefined;
 function secretKey(): Buffer {
 	if (key) return key;
+	if (DEMO) return (key = randomBytes(32));
 	const file = join(DIR, 'secret.key');
 	if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString('base64'), { mode: 0o600 });
 	return (key = Buffer.from(readFileSync(file, 'utf8'), 'base64'));
@@ -99,8 +100,10 @@ export function upsertAccount(a: {
 }): string {
 	const id = `${a.platform}-${a.handle.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}`;
 	db.prepare(`INSERT INTO accounts (id, platform, handle, name, url, remote_id, followers, is_mine, cohort, source, connection_id, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, url = excluded.url, remote_id = excluded.remote_id,
-		followers = excluded.followers, is_mine = excluded.is_mine, cohort = excluded.cohort, source = excluded.source, connection_id = excluded.connection_id`)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, url = COALESCE(excluded.url, url), remote_id = COALESCE(excluded.remote_id, remote_id),
+		followers = excluded.followers, is_mine = excluded.is_mine, cohort = excluded.cohort,
+		-- A CSV or a lookup by name must not disconnect an account that already syncs through a login.
+		source = CASE WHEN source = 'api' THEN 'api' ELSE excluded.source END, connection_id = COALESCE(excluded.connection_id, connection_id)`)
 		.run(id, a.platform, a.handle, a.name, a.url, a.remoteId, a.followers, a.isMine ? 1 : 0, a.cohort, a.source, a.connectionId, Date.now());
 	touch();
 	return id;

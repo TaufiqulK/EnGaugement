@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Change from '$lib/ui/Change.svelte';
 	import Dial from '$lib/ui/Dial.svelte';
 	import Advice from '$lib/ui/Advice.svelte';
 	import PostList from '$lib/ui/PostList.svelte';
@@ -29,7 +30,7 @@
 				<li><a class="sheet" href="/accounts/{c.id}{data.q}">
 					<h2>{c.platform}</h2>
 					<Dial score={c.score} label="{c.name} on {c.platform}" />
-					{#if c.score !== null}<p class="mean">{tierOf(c.score).meaning}</p>{/if}
+					{#if c.score !== null}<div><p class="mean">{tierOf(c.score).meaning}</p><Change points={c.change} days={data.days} /></div>{/if}
 					<div class="weeks"><Spark values={c.weeks} label="Interactions per week, last six months" /></div>
 					<p class="small soft">{compact(c.followers)} {c.word}{#if c.growth !== null}, {signed(c.growth)} a month{/if}</p>
 				</a></li>
@@ -66,7 +67,7 @@
 	h1 { max-width: 26ch; margin-bottom: 1.6rem; }
 	.empty { padding: 12vh 0; display: grid; gap: 1.2rem; }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); gap: 1rem; clear: both; }
-	.cards a { display: grid; gap: 0.6rem; justify-items: center; text-align: center; text-decoration: none; height: 100%; align-content: start; border: 2px solid transparent; transition: border-color 0.15s; }
+	.cards a { display: grid; gap: 0.6rem; justify-items: center; text-align: center; text-decoration: none; height: 100%; grid-template-rows: auto auto 1fr auto auto; border: 2px solid transparent; transition: border-color 0.15s; }
 	.cards a:hover { border-color: var(--ink); }
 	.mean { font-weight: 600; text-wrap: balance; line-height: 1.3; } .weeks { width: 100%; margin-top: 0.4rem; }
 	.under { margin-top: 0.7rem; }
