@@ -1,15 +1,16 @@
 import type { NewPost } from '../db';
 import { FriendlyError, getJson, num, pool, query } from '../http';
-import { MAX_POSTS, noCounts, oldest, type FetchAccount, type OAuth, type Session } from './types';
+import { MAX_POSTS, noCounts, oldest, scopesFor, type FetchAccount, type OAuth, type Session } from './types';
 
-const G = 'https://graph.facebook.com/v27.0';
+export const G = 'https://graph.facebook.com/v27.0';
 const insight = (m: any, name: string) => num(m?.insights?.data?.find((d: any) => d.name === name)?.values?.[0]?.value);
 
 export const metaOAuth: OAuth = {
 	platforms: ['instagram', 'facebook'],
 	scopes: ['pages_show_list', 'pages_read_engagement', 'read_insights', 'instagram_basic', 'instagram_manage_insights', 'business_management'],
-	authorizeUrl(c, redirect_uri, state) {
-		return query('https://www.facebook.com/v27.0/dialog/oauth', { client_id: c.clientId, redirect_uri, state, response_type: 'code', scope: this.scopes.join(',') });
+	posting: ['pages_manage_posts', 'instagram_content_publish'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://www.facebook.com/v27.0/dialog/oauth', { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, ask.post).join(',') });
 	},
 	async exchange(c, code, redirect_uri) {
 		const app = { client_id: c.clientId, client_secret: c.clientSecret };
@@ -17,11 +18,17 @@ export const metaOAuth: OAuth = {
 		const long = await getJson('Meta', query(`${G}/oauth/access_token`, { ...app, grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token }));
 		return { accessToken: long.access_token, expiresAt: Date.now() + (long.expires_in ?? 60 * 86400) * 1000 };
 	},
+	async canPost(s) {
+		const { data } = await getJson('Meta', query(`${G}/me/permissions`, { access_token: s.accessToken }));
+		const has = (p: string) => data?.some((d: { permission: string; status: string }) => d.permission === p && d.status === 'granted');
+		// Instagram photos pass through the linked Page, so Instagram needs both permissions.
+		return !has('pages_manage_posts') ? [] : has('instagram_content_publish') ? ['facebook', 'instagram'] : ['facebook'];
+	},
 	async discover(s) {
 		const res = await getJson('Meta', query(`${G}/me/accounts`, {
 			access_token: s.accessToken, limit: 100, fields: 'id,name,username,link,followers_count,access_token,instagram_business_account{id,username,name,followers_count}'
 		}));
-		s.pages = {};
+		s.pages = {}; s.igPages = {};
 		const out: Awaited<ReturnType<OAuth['discover']>> = [];
 		for (const p of res.data ?? []) {
 			s.pages[p.id] = p.access_token;
@@ -29,6 +36,7 @@ export const metaOAuth: OAuth = {
 			const ig = p.instagram_business_account;
 			if (ig) {
 				s.igUserId ??= ig.id;
+				s.igPages[ig.id] = p.id;
 				out.push({ platform: 'instagram', profile: { remoteId: ig.id, handle: ig.username, name: ig.name || ig.username, url: `https://instagram.com/${ig.username}`, followers: ig.followers_count ?? 0 } });
 			}
 		}
@@ -106,11 +114,11 @@ export const fetchFacebook: FetchAccount = async (t, { session }) => {
 	return { profile: { remoteId: p.id, handle: p.username ?? p.id, name: p.name, url: p.link ?? null, followers: p.followers_count ?? 0 }, posts };
 };
 
-const T = 'https://graph.threads.com';
+export const T = 'https://graph.threads.com';
 export const threadsOAuth: OAuth = {
-	platforms: ['threads'], scopes: ['threads_basic', 'threads_manage_insights'],
-	authorizeUrl(c, redirect_uri, state) {
-		return query('https://threads.com/oauth/authorize', { client_id: c.clientId, redirect_uri, state, response_type: 'code', scope: this.scopes.join(',') });
+	platforms: ['threads'], scopes: ['threads_basic', 'threads_manage_insights'], posting: ['threads_content_publish'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://threads.com/oauth/authorize', { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, ask.post).join(',') });
 	},
 	async exchange(c, code, redirect_uri) {
 		const short = await getJson('Threads', `${T}/oauth/access_token`, { method: 'POST', body: new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, grant_type: 'authorization_code', redirect_uri, code }) });

@@ -3,5 +3,6 @@
 process.env.HOST ??= 'localhost';
 process.env.PORT ??= '3000';
 process.env.ORIGIN ??= `http://localhost:${process.env.PORT}`;
-process.env.BODY_SIZE_LIMIT ??= '12M';
+// Room for a post with ten photos.
+process.env.BODY_SIZE_LIMIT ??= '40M';
 await import('../build/index.js');

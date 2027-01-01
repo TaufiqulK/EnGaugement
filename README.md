@@ -17,6 +17,7 @@ EnGaugement scores social media accounts and posts from 0 to 100 by comparing th
 - **Early warning.** A new post that is taking off goes to the top of the list, while there is still time to act.
 - **Up or down.** Each score shows its change since the previous period.
 - **A plan for next week**, built from the account's own best times and formats.
+- **Post everywhere at once.** Write a post, pick the platforms, and send it to all of them from one page.
 - **Fair comparisons with rivals.** Audience size is taken out of the picture before two accounts are compared.
 - **Traffic, formats, timing and habits**: monthly views, which formats earn their place, when posts do best.
 - **A one-click report** to print or send as a PDF, and a CSV download of every scored post.
@@ -35,22 +36,32 @@ Open http://localhost:5173. To run the production version, use `npm run build` a
 
 ## Supported platforms
 
-| Platform | Your accounts | Rivals | Needs |
-| --- | --- | --- | --- |
-| Instagram | Yes | Yes, professional accounts | Meta developer app |
-| Facebook Pages | Yes | CSV | Meta developer app |
-| YouTube | Yes | Yes | Free API key |
-| TikTok | Yes | CSV | TikTok developer app, https address |
-| LinkedIn Pages | Yes | CSV | Approved LinkedIn app |
-| X | Yes | Yes | Bearer token, paid per read |
-| Threads | Yes | CSV | Threads developer app |
-| Pinterest | Yes | CSV | Pinterest developer app |
-| Bluesky | Yes | Yes | Nothing |
-| Mastodon | Yes | Yes | Nothing |
+| Platform | Your accounts | Rivals | Posting | Needs |
+| --- | --- | --- | --- | --- |
+| Instagram | Yes | Yes, professional accounts | Yes | Meta developer app |
+| Facebook Pages | Yes | CSV | Yes | Meta developer app |
+| YouTube | Yes | Yes | No | Free API key |
+| TikTok | Yes | CSV | No | TikTok developer app, https address |
+| LinkedIn Pages | Yes | CSV | Yes | Approved LinkedIn app |
+| X | Yes | Yes | Yes, paid per post | Bearer token, paid per read |
+| Threads | Yes | CSV | Yes | Threads developer app |
+| Pinterest | Yes | CSV | Yes | Pinterest developer app |
+| Bluesky | Yes | Yes | Yes | Nothing, or an app password to post |
+| Mastodon | Yes | Yes | Yes | Nothing, or a login to post |
 
 Any platform can also be imported from a CSV export. Step-by-step setup for each one is on the Accounts page in the app.
 
-Only official APIs are used. The app never asks for a social media password.
+Only official APIs are used. The app never asks for your main password on any platform.
+
+## Posting to several platforms
+
+The New post page takes up to ten photos and a description, and shows extra fields only when a chosen platform needs them, such as a Pinterest board. Each platform's limits are checked as you type, photos are resized for each one, and the wording can differ per platform.
+
+- Posting needs its own permission, separate from reading numbers.
+- Each account succeeds or fails on its own, and the same post is never sent to the same account twice.
+- TikTok and YouTube are left out. TikTok only takes photos from a verified public website, and YouTube does not let apps create photo posts.
+- Instagram and Threads only accept photos by web address, so photos for them are held briefly, unpublished, on your Facebook Page.
+- Meta apps must be switched to Live, and Pinterest apps need standard access, before other people can see what they post.
 
 ## How scoring works
 

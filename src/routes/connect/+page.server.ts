@@ -2,26 +2,33 @@ import { fail, redirect } from '@sveltejs/kit';
 import { SPEC } from '$lib/gauge/platforms';
 import { PLATFORMS, type Platform } from '$lib/gauge/types';
 import { BY_HANDLE, OAUTH, PROVIDER_OF } from '$lib/server/connectors';
+import { returnAddress } from '$lib/server/connectors/address';
+import { fetchBluesky, registerMastodon } from '$lib/server/connectors/open';
+import { blueskyLogin } from '$lib/server/connectors/publish';
 import type { Provider } from '$lib/server/connectors/types';
 import { importCsv } from '$lib/server/csv';
 import { accountRow, accountRows, addSample, db, deleteSetting, getCredentials, removeSample, setCredentials, touch, tx } from '$lib/server/db';
 import { FriendlyError } from '$lib/server/http';
 import { DEMO, DEMO_NOTE } from '$lib/server/mode';
-import { addByHandle, connections, running, syncAccount, syncAll } from '$lib/server/sync';
+import { addByHandle, attach, connections, peek, running, syncAccount, syncAll } from '$lib/server/sync';
 import type { Actions, PageServerLoad } from './$types';
 
-const PROVIDERS: Provider[] = ['meta', 'youtube', 'tiktok', 'linkedin', 'x', 'threads', 'pinterest'];
+const PROVIDERS: Provider[] = ['meta', 'youtube', 'tiktok', 'linkedin', 'x', 'threads', 'pinterest', 'xpost', 'bluesky', 'mastodon'];
 
-export const load: PageServerLoad = ({ url }) => {
+export const load: PageServerLoad = ({ url, request }) => {
+	const host = request.headers.get('host') ?? '';
 	const counts = new Map((db.prepare('SELECT account_id id, COUNT(*) n FROM posts GROUP BY account_id').all() as { id: string; n: number }[]).map((r) => [r.id, r.n]));
 	const live = connections();
 	return {
-		done: url.searchParams.get('done'), problem: url.searchParams.get('problem'), origin: url.origin,
+		done: url.searchParams.get('done'), problem: url.searchParams.get('problem'), open: url.searchParams.get('open'),
 		accounts: accountRows().map((a) => ({ id: a.id, name: a.name, handle: a.handle, platform: SPEC[a.platform].name, isMine: !!a.is_mine, cohort: a.cohort, source: a.source, followers: a.followers, posts: counts.get(a.id) ?? 0, syncedAt: a.synced_at, error: a.sync_error, syncing: running.has(a.id) })),
 		cohorts: [...new Set(accountRows().map((a) => a.cohort))],
 		byHandle: BY_HANDLE.map((p) => ({ id: p, name: SPEC[p].name, ready: !PROVIDER_OF[p] || (PROVIDER_OF[p] === 'meta' ? live.some((c) => c.provider === 'meta') : !!getCredentials(PROVIDER_OF[p]!)) })),
 		platforms: PLATFORMS.map((p) => ({ id: p, name: SPEC[p].name })),
-		providers: Object.fromEntries(PROVIDERS.map((p) => [p, { ready: !!getCredentials(p), oauth: !!OAUTH[p], live: live.filter((c) => c.provider === p).map((c) => c.label) }]))
+		providers: Object.fromEntries(PROVIDERS.map((p) => [p, {
+			ready: !!getCredentials(p), oauth: !!OAUTH[p] && p !== 'mastodon', live: live.filter((c) => c.provider === p).map((c) => c.label),
+			posting: !!OAUTH[p]?.posting, posts: live.some((c) => c.provider === p && peek(c.id)?.postTo?.length), address: returnAddress(p, url, host)
+		}]))
 	};
 };
 
@@ -30,6 +37,17 @@ const oops = (form: string, e: unknown) => {
 	if (!(e instanceof FriendlyError)) console.error(form, e);
 	return fail(400, { form, problem: e instanceof FriendlyError ? e.message : 'Something unexpected went wrong. The details are in the terminal.' });
 };
+
+async function connectBluesky(handle: string, password: string) {
+	if (!handle || !password) throw new FriendlyError('Both the handle and the app password are needed.');
+	// An app password can be revoked on its own. The main password must never be stored here.
+	if (!/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/.test(password)) throw new FriendlyError('That is not an app password. Create one in Bluesky under Settings, Privacy and security, App passwords. It looks like abcd-efgh-ijkl-mnop.');
+	const me = await blueskyLogin(handle.includes('.') ? handle : `${handle}.bsky.social`, password);
+	const { profile } = await fetchBluesky({ remoteId: me.did, handle: me.handle, isMine: true }, {});
+	const [id] = attach('bluesky', { accessToken: password, postTo: ['bluesky'] }, [{ platform: 'bluesky', profile }]);
+	void syncAccount(id);
+	return `Connected ${profile.name} on Bluesky. You can post from here now.`;
+}
 
 const all: Actions = {
 	add: async ({ request }) => {
@@ -50,14 +68,26 @@ const all: Actions = {
 			return { form: 'csv', done: `Imported ${r.posts} posts${r.skipped ? `, skipping ${r.skipped} rows without a readable date` : ''}. Read these columns: ${r.columns.join(', ')}.${r.dates ? ` Dates like 05/06 were read ${r.dates} first.` : ''}`, id: r.id };
 		} catch (e) { return oops('csv', e); }
 	},
-	keys: async ({ request }) => {
+	keys: async ({ request, url, cookies }) => {
 		const d = await request.formData(), provider = text(d, 'provider') as Provider;
 		if (!PROVIDERS.includes(provider)) return oops('keys', new FriendlyError('Unknown platform.'));
+		if (provider === 'bluesky' || provider === 'mastodon') {
+			try {
+				const handle = text(d, 'handle').replace(/^@/, '').toLowerCase();
+				if (provider === 'bluesky') return { form: provider, done: await connectBluesky(handle, text(d, 'key')) };
+				const host = handle.split('@').pop()!;
+				if (!host.includes('.')) throw new FriendlyError('Write it in full, like name@mastodon.social.');
+				const back = returnAddress(provider, url, request.headers.get('host') ?? '');
+				if (getCredentials(`mastodon:${host}`)?.redirect !== back) setCredentials(`mastodon:${host}`, await registerMastodon(host, back));
+				cookies.set('mastodon_server', host, { path: '/connect', httpOnly: true, sameSite: 'lax', secure: url.protocol === 'https:', maxAge: 600 });
+			} catch (e) { return oops(provider, e); }
+			redirect(303, '/connect/mastodon');
+		}
 		if (OAUTH[provider]) {
 			const clientId = text(d, 'clientId'), clientSecret = text(d, 'clientSecret');
 			if (!clientId || !clientSecret) return fail(400, { form: provider, problem: 'Both the ID and the secret are needed.' });
 			setCredentials(provider, { clientId, clientSecret });
-			redirect(303, `/connect/${provider}`);
+			redirect(303, `/connect/${provider}${d.has('post') ? '?post' : ''}`);
 		}
 		const key = text(d, 'key');
 		if (!key) return fail(400, { form: provider, problem: 'Paste the key first.' });
@@ -66,7 +96,7 @@ const all: Actions = {
 	},
 	forget: async ({ request }) => {
 		const provider = text(await request.formData(), 'provider');
-		tx(() => { deleteSetting(`cred:${provider}`); db.prepare('DELETE FROM connections WHERE provider = ?').run(provider); });
+		tx(() => { deleteSetting(`cred:${provider}`); if (provider === 'mastodon') db.exec("DELETE FROM settings WHERE key LIKE 'cred:mastodon:%'"); db.prepare('DELETE FROM connections WHERE provider = ?').run(provider); });
 		return { form: provider, done: 'Login and keys deleted. Posts already collected are still here.' };
 	},
 	edit: async ({ request }) => {

@@ -1,9 +1,9 @@
 // Platforms where any public account can be looked up by name: yours or a rival's.
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import type { NewPost } from '../db';
-import { FriendlyError, getJson, num, query } from '../http';
-import { MAX_POSTS, noCounts, oldest, type FetchAccount } from './types';
+import type { Credentials, NewPost } from '../db';
+import { FriendlyError, form, getJson, num, query } from '../http';
+import { MAX_POSTS, noCounts, oldest, scopesFor, type FetchAccount, type OAuth } from './types';
 
 // ── Bluesky (no key) ──
 const BS = 'https://public.api.bsky.app/xrpc';
@@ -28,13 +28,37 @@ export const fetchBluesky: FetchAccount = async (t) => {
 };
 
 // ── Mastodon (no key) ── The server name comes from the user, so make sure it is a public host.
-async function publicHost(host: string) {
+export async function publicHost(host: string) {
 	const bad = new FriendlyError(`“${host}” is not a public Mastodon server.`);
 	if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host) || isIP(host)) throw bad;
 	const found = await lookup(host, { all: true }).catch(() => { throw bad; });
 	for (const { address: a } of found)
 		if (/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(a) || /^(::1?$|f[cd]|fe80|::ffff:)/i.test(a)) throw bad;
 }
+/** Every Mastodon server is separate, so the app introduces itself to yours before the first login. */
+export async function registerMastodon(host: string, redirect_uri: string): Promise<Credentials> {
+	await publicHost(host);
+	const r = await getJson('Mastodon', `https://${host}/api/v1/apps`, { ...form({ client_name: 'EnGaugement', redirect_uris: redirect_uri, scopes: scopesFor(mastodonOAuth, true).join(' ') }), redirect: 'error' }, { retry: false });
+	return { host, clientId: r.client_id, clientSecret: r.client_secret, redirect: redirect_uri };
+}
+export const mastodonOAuth: OAuth = {
+	platforms: ['mastodon'], scopes: ['read:accounts'], posting: ['write:statuses', 'write:media'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query(`https://${c.host}/oauth/authorize`, { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, true).join(' ') });
+	},
+	async exchange(c, code, redirect_uri) {
+		await publicHost(c.host);
+		const init: RequestInit = { redirect: 'error' }, base = `https://${c.host}`;
+		const r = await getJson('Mastodon', `${base}/oauth/token`, { ...form({ grant_type: 'authorization_code', code, client_id: c.clientId, client_secret: c.clientSecret, redirect_uri }), ...init }, { retry: false });
+		// Each server sets its own limits. The usual ones apply if it does not say.
+		const post = (await getJson('Mastodon', `${base}/api/v2/instance`, init).catch(() => null))?.configuration?.statuses;
+		return { accessToken: r.access_token, scope: r.scope, host: c.host, limits: { text: num(post?.max_characters) ?? undefined, photos: num(post?.max_media_attachments) ?? undefined } };
+	},
+	async discover(s) {
+		const p = await getJson('Mastodon', `https://${s.host}/api/v1/accounts/verify_credentials`, { headers: { authorization: `Bearer ${s.accessToken}` }, redirect: 'error' });
+		return [{ platform: 'mastodon', profile: { remoteId: String(p.id), handle: `${p.username}@${s.host}`, name: p.display_name || p.username, url: /^https:/.test(p.url) ? p.url : null, followers: p.followers_count ?? 0 } }];
+	}
+};
 export const fetchMastodon: FetchAccount = async (t) => {
 	const [user, host] = t.handle.replace(/^@/, '').split('@');
 	if (!user || !host) throw new FriendlyError('Write Mastodon accounts in full, like name@mastodon.social.');

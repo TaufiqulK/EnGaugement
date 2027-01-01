@@ -24,17 +24,22 @@ CREATE TABLE IF NOT EXISTS posts (
 CREATE INDEX IF NOT EXISTS posts_by_account ON posts(account_id, published_at);
 CREATE TABLE IF NOT EXISTS snapshots (
 	account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, day TEXT NOT NULL, at INTEGER NOT NULL, followers INTEGER NOT NULL,
-	PRIMARY KEY(account_id, day)) WITHOUT ROWID;`;
+	PRIMARY KEY(account_id, day)) WITHOUT ROWID;
+-- What was posted from here. Kept apart from accounts so the record outlives a removed account.
+CREATE TABLE IF NOT EXISTS outbox (
+	id TEXT PRIMARY KEY, batch TEXT NOT NULL, account_id TEXT NOT NULL, platform TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, photos INTEGER NOT NULL,
+	status TEXT NOT NULL, url TEXT, problem TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS outbox_by_time ON outbox(at);`;
 
 function open() {
 	if (!DEMO) mkdirSync(DIR, { recursive: true });
 	const conn = new DatabaseSync(DEMO ? ':memory:' : join(DIR, 'engaugement.db'));
-	conn.exec(SCHEMA);
 	return conn;
 }
 // Survive hot reloads in development without piling up open handles.
 const store = globalThis as unknown as { __db?: DatabaseSync; __version?: number };
 export const db = (store.__db ??= open());
+db.exec(SCHEMA);
 
 /** Bumped on every write so cached analyses know when to refresh. */
 export const version = () => store.__version ?? 0;

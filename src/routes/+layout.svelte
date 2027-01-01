@@ -6,7 +6,7 @@
 	let { children, data } = $props();
 	const NAV = [['/', 'Overview'], ['/posts', 'Posts'], ['/rivals', 'Rivals'], ['/report', 'Report'], ['/connect', 'Accounts'], ['/method', 'How scoring works']];
 	const here = (href: string) => (href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href));
-	const timed = $derived(!['/connect', '/method'].some((p) => page.url.pathname.startsWith(p)));
+	const timed = $derived(!['/connect', '/method', '/compose'].some((p) => page.url.pathname.startsWith(p)));
 	const LABEL: Record<number, string> = { 30: '30 days', 90: '90 days', 180: '6 months', 365: 'Year' };
 	const withDays = (d: number) => { const u = new URL(page.url); u.searchParams.set('days', String(d)); u.searchParams.delete('page'); return u.pathname + u.search; };
 </script>
@@ -19,6 +19,7 @@
 <div class="app">
 	<header>
 		<a class="logo" href="/{data.q}"><img src="/favicon.svg" alt="" width="34" height="34" />EnGaugement</a>
+		<a class="btn solid write" href="/compose" aria-current={here('/compose') ? 'page' : undefined}>New post</a>
 		<nav aria-label="Main">
 			{#each NAV as [href, label] (href)}<a href={href + data.q} aria-current={here(href) ? 'page' : undefined}>{label}</a>{/each}
 		</nav>
@@ -36,7 +37,8 @@
 	</header>
 
 	<div class="body">
-		{#if data.demo}
+		{#if here('/compose')}<!-- That page says for itself when its accounts are made up. -->
+		{:else if data.demo}
 			<p class="note">This is a live demo. The brands and numbers are made up, and changes are switched off.</p>
 		{:else if data.sample}
 			<form class="note" method="POST" action="/connect?/removeSample" use:enhance>
@@ -58,6 +60,7 @@
 	.app { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); max-width: 90rem; margin: 0 auto; }
 	header { position: sticky; top: 0; height: 100dvh; overflow-y: auto; padding: 1.6rem 1rem 1.5rem 1.6rem; display: flex; flex-direction: column; gap: 1.8rem; scrollbar-width: thin; }
 	.logo { display: flex; align-items: center; gap: 0.6rem; font: 400 1.62rem/1 var(--display); text-decoration: none; }
+	.write { margin-right: 0.6rem; } .write[aria-current] { background: var(--leaf); border-color: var(--leaf); color: #fff; }
 	nav { display: grid; gap: 1px; }
 	nav a { text-decoration: none; padding: 0.45rem 0.75rem; border-radius: 8px; font-weight: 500; }
 	nav a:hover { background: color-mix(in srgb, var(--sheet) 55%, transparent); }
@@ -76,7 +79,7 @@
 	@media print { header, .note, .period { display: none; } .app { display: block; } .body { padding: 0; } }
 	@media (max-width: 860px) {
 		.app { grid-template-columns: minmax(0, 1fr); }
-		header { position: static; height: auto; padding: 1rem 1rem 0; gap: 0.8rem; }
+		header { position: static; height: auto; padding: 1rem 1rem 0; gap: 0.8rem; flex-flow: row wrap; justify-content: space-between; align-items: center; } .write { margin: 0; } header nav { width: 100%; }
 		nav { display: flex; flex-wrap: wrap; margin: 0 -0.4rem; } nav a { white-space: nowrap; padding: 0.4rem 0.55rem; }
 		.mine { display: none; }
 		.body { padding-top: 1rem; }

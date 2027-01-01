@@ -1,18 +1,19 @@
-// TikTok, LinkedIn and Pinterest: numbers for accounts you own, through their official logins.
+// TikTok, LinkedIn, Pinterest and X: accounts you own, through their official logins.
+import { createHash } from 'node:crypto';
 import type { NewPost } from '../db';
 import { FriendlyError, form, getJson, num, query } from '../http';
-import { MAX_POSTS, noCounts, oldest, type FetchAccount, type OAuth, type Profile, type Session } from './types';
+import { MAX_POSTS, noCounts, oldest, scopesFor, type FetchAccount, type OAuth, type Profile, type Session } from './types';
 
 const bearer = (s: Session, extra: Record<string, string> = {}) => ({ headers: { authorization: `Bearer ${s.accessToken}`, ...extra } });
 const needLogin = (who: string) => new FriendlyError(`${who} only shares numbers for accounts you log in with. Reconnect it, or import a CSV.`);
-const session = (r: any, old?: Session): Session => ({ ...old, accessToken: r.access_token, refreshToken: r.refresh_token ?? old?.refreshToken, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000 });
+const session = (r: any, old?: Session): Session => ({ ...old, accessToken: r.access_token, refreshToken: r.refresh_token ?? old?.refreshToken, expiresAt: Date.now() + (r.expires_in ?? 3600) * 1000, scope: r.scope ?? old?.scope });
 
 // ── TikTok ──
 const TT = 'https://open.tiktokapis.com/v2';
 export const tiktokOAuth: OAuth = {
 	platforms: ['tiktok'], scopes: ['user.info.basic', 'user.info.profile', 'user.info.stats', 'video.list'],
-	authorizeUrl(c, redirect_uri, state) {
-		return query('https://www.tiktok.com/v2/auth/authorize/', { client_key: c.clientId, redirect_uri, state, response_type: 'code', scope: this.scopes.join(',') });
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://www.tiktok.com/v2/auth/authorize/', { client_key: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, ask.post).join(',') });
 	},
 	async exchange(c, code, redirect_uri) {
 		const r = await getJson('TikTok', `${TT}/oauth/token/`, form({ client_key: c.clientId, client_secret: c.clientSecret, code, grant_type: 'authorization_code', redirect_uri }));
@@ -49,11 +50,11 @@ export const fetchTiktok: FetchAccount = async (_, { session: s }) => {
 
 // ── LinkedIn ──
 const LI = 'https://api.linkedin.com/rest';
-const li = (s: Session, extra: Record<string, string> = {}) => bearer(s, { 'Linkedin-Version': '202611', 'X-Restli-Protocol-Version': '2.0.0', ...extra });
+export const li = (s: Session, extra: Record<string, string> = {}) => bearer(s, { 'Linkedin-Version': '202611', 'X-Restli-Protocol-Version': '2.0.0', ...extra });
 export const linkedinOAuth: OAuth = {
-	platforms: ['linkedin'], scopes: ['r_organization_social', 'rw_organization_admin'],
-	authorizeUrl(c, redirect_uri, state) {
-		return query('https://www.linkedin.com/oauth/v2/authorization', { client_id: c.clientId, redirect_uri, state, response_type: 'code', scope: this.scopes.join(' ') });
+	platforms: ['linkedin'], scopes: ['r_organization_social', 'rw_organization_admin'], posting: ['w_organization_social'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://www.linkedin.com/oauth/v2/authorization', { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, ask.post).join(' ') });
 	},
 	async exchange(c, code, redirect_uri) {
 		return session(await getJson('LinkedIn', 'https://www.linkedin.com/oauth/v2/accessToken', form({ grant_type: 'authorization_code', code, redirect_uri, client_id: c.clientId, client_secret: c.clientSecret })));
@@ -76,6 +77,8 @@ async function linkedinProfile(id: string, s: Session): Promise<Profile> {
 	]);
 	return { remoteId: id, handle: org.vanityName ?? id, name: org.localizedName ?? org.vanityName ?? id, url: `https://www.linkedin.com/company/${org.vanityName ?? id}`, followers: size.firstDegreeSize ?? 0 };
 }
+/** LinkedIn hands text back in its own markup. */
+export const plainText = (s: string) => s.replace(/\{hashtag\|\\?#\|([^}]*)\}/g, '#$1').replace(/@\[((?:\\.|[^\]])*)\]\(urn:[^)]*\)/g, '$1').replace(/\\([\\|{}@[\]()<>#*_~])/g, '$1');
 export const fetchLinkedin: FetchAccount = async (t, { session: s }) => {
 	if (!s || !t.remoteId) throw needLogin('LinkedIn');
 	const author = encodeURIComponent(`urn:li:organization:${t.remoteId}`);
@@ -101,7 +104,7 @@ export const fetchLinkedin: FetchAccount = async (t, { session: s }) => {
 		// LinkedIn leaves out posts with no activity, so a missing entry really is zero.
 		const c = stats.get(p.id) ?? {}, k = p.content ?? {};
 		const format = k.multiImage ? 'Multi-image' : k.article ? 'Article' : k.poll ? 'Poll' : k.media?.id?.includes(':video:') ? 'Video' : k.media?.id?.includes(':document:') ? 'Document' : k.media ? 'Image' : 'Text';
-		return { ...noCounts, remoteId: p.id, url: `https://www.linkedin.com/feed/update/${p.id}`, caption: p.commentary ?? '', format, publishedAt: p.publishedAt ?? p.createdAt,
+		return { ...noCounts, remoteId: p.id, url: `https://www.linkedin.com/feed/update/${p.id}`, caption: plainText(p.commentary ?? ''), format, publishedAt: p.publishedAt ?? p.createdAt,
 			views: c.impressionCount ?? 0, reach: c.uniqueImpressionsCount ?? 0, likes: c.likeCount ?? 0, comments: c.commentCount ?? 0, shares: c.shareCount ?? 0, clicks: c.clickCount ?? 0 };
 	});
 	return { profile: await linkedinProfile(t.remoteId, s), posts };
@@ -114,9 +117,9 @@ const basic = (c: Record<string, string>, data: Record<string, string>): Request
 	headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${c.clientId}:${c.clientSecret}`).toString('base64')}` }
 });
 export const pinterestOAuth: OAuth = {
-	platforms: ['pinterest'], scopes: ['user_accounts:read', 'pins:read', 'boards:read'],
-	authorizeUrl(c, redirect_uri, state) {
-		return query('https://www.pinterest.com/oauth/', { client_id: c.clientId, redirect_uri, state, response_type: 'code', scope: this.scopes.join(',') });
+	platforms: ['pinterest'], scopes: ['user_accounts:read', 'pins:read', 'boards:read'], posting: ['pins:write', 'boards:write'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://www.pinterest.com/oauth/', { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, ask.post).join(',') });
 	},
 	async exchange(c, code, redirect_uri) { return session(await getJson('Pinterest', `${PI}/oauth/token`, basic(c, { grant_type: 'authorization_code', code, redirect_uri }))); },
 	async refresh(c, s) { return session(await getJson('Pinterest', `${PI}/oauth/token`, basic(c, { grant_type: 'refresh_token', refresh_token: s.refreshToken ?? '' })), s); },
@@ -141,4 +144,21 @@ export const fetchPinterest: FetchAccount = async (_, { session: s }) => {
 		bookmark = res.bookmark ?? '';
 	} while (bookmark && posts.length < MAX_POSTS);
 	return { profile: await pinterestProfile(s), posts };
+};
+
+// ── X, for posting ── Reading numbers uses the app's bearer token instead; see open.ts.
+const XA = 'https://api.x.com/2';
+export const xOAuth: OAuth = {
+	platforms: ['x'], scopes: ['tweet.read', 'users.read', 'offline.access'], posting: ['tweet.write', 'media'],
+	authorizeUrl(c, redirect_uri, ask) {
+		return query('https://x.com/i/oauth2/authorize', { client_id: c.clientId, redirect_uri, state: ask.state, response_type: 'code', scope: scopesFor(this, true).join(' '),
+			code_challenge: createHash('sha256').update(ask.verifier).digest('base64url'), code_challenge_method: 'S256' });
+	},
+	async exchange(c, code, redirect_uri, code_verifier) { return session(await getJson('X', `${XA}/oauth2/token`, basic(c, { grant_type: 'authorization_code', code, redirect_uri, code_verifier }), { retry: false })); },
+	// X swaps the refresh token each time, so this must never be sent twice.
+	async refresh(c, s) { return session(await getJson('X', `${XA}/oauth2/token`, basic(c, { grant_type: 'refresh_token', refresh_token: s.refreshToken ?? '' }), { retry: false }), s); },
+	async discover(s) {
+		const { data: u } = await getJson('X', query(`${XA}/users/me`, { 'user.fields': 'public_metrics,name' }), bearer(s));
+		return [{ platform: 'x', profile: { remoteId: u.id, handle: u.username, name: u.name, url: `https://x.com/${u.username}`, followers: u.public_metrics?.followers_count ?? 0 } }];
+	}
 };

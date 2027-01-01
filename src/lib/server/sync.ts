@@ -1,7 +1,7 @@
 import type { Platform } from '$lib/gauge/types';
 import { accountRow, accountRows, db, getCredentials, savePosts, saveSnapshot, seal, touch, tx, unseal, upsertAccount, type AccountRow } from './db';
 import { FETCH, OAUTH, PROVIDER_OF } from './connectors';
-import type { Provider, Session } from './connectors/types';
+import type { Profile, Provider, Session } from './connectors/types';
 import { FriendlyError } from './http';
 
 interface ConnectionRow { id: string; provider: Provider; label: string; secret: string; expires_at: number | null }
@@ -12,8 +12,38 @@ export function saveConnection(provider: Provider, id: string, label: string, s:
 		.run(id, provider, label, seal(s), s.expiresAt ?? null, Date.now());
 }
 
-/** Decrypt a login, renewing it first if it is about to run out. */
-async function openSession(row: ConnectionRow): Promise<Session> {
+const connectionRow = (id: string) => db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as unknown as ConnectionRow | undefined;
+/** What a stored login can do, without renewing it. */
+export function peek(id: string | null): Session | null {
+	const row = id && connectionRow(id);
+	return row ? unseal<Session>(row.secret) : null;
+}
+export async function sessionOf(id: string): Promise<Session> {
+	const row = connectionRow(id);
+	if (!row) throw new FriendlyError('This account is not logged in any more. Connect it again.');
+	return openSession(row);
+}
+
+/** Store a login and the accounts it manages. Accounts already tracked keep their group. */
+export function attach(provider: Provider, s: Session, found: { platform: Platform; profile: Profile }[]): string[] {
+	return tx(() => {
+		const connectionId = `${provider}:${found[0].profile.remoteId}`, group = accountRows().find((a) => a.is_mine && a.source !== 'sample')?.cohort ?? 'General';
+		saveConnection(provider, connectionId, found[0].profile.name, s);
+		return found.map(({ platform, profile }) => {
+			const known = db.prepare('SELECT cohort FROM accounts WHERE platform = ? AND handle = ? COLLATE NOCASE').get(platform, profile.handle) as { cohort: string } | undefined;
+			return upsertAccount({ platform, ...profile, isMine: true, cohort: known?.cohort ?? group, source: 'api', connectionId });
+		});
+	});
+}
+
+const opening = new Map<string, Promise<Session>>();
+/** Decrypt a login, renewing it first if it is about to run out. Some platforms void the old token on renewal, so only one runs at a time. */
+function openSession(row: ConnectionRow): Promise<Session> {
+	const job = opening.get(row.id) ?? renew(connectionRow(row.id) ?? row).finally(() => opening.delete(row.id));
+	opening.set(row.id, job);
+	return job;
+}
+async function renew(row: ConnectionRow): Promise<Session> {
 	let s = unseal<Session>(row.secret);
 	const auth = OAUTH[row.provider], left = (s.expiresAt ?? Infinity) - Date.now();
 	// Threads logins last 60 days and can only be renewed while still valid, so renew early.
